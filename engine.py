@@ -7,6 +7,7 @@ CONF = Path.home() / ".config/pipewire/filter-chain.conf.d/50-earbuds-bass.conf"
 STATE = Path.home() / ".config/afterglow/state.json"
 DEVICE = Path.home() / ".config/afterglow/device"      # which earbuds to use, e.g. 00_11_22_33_44_55
 EARBUDS = SINK = CARD = None
+ADAPTER = next((p.name for p in sorted(Path("/sys/class/bluetooth").glob("hci*")) if ":" not in p.name), "hci0")
 
 RATE = 48000.0
 FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
@@ -372,6 +373,6 @@ def read_audio():
     for c in js("pactl", "-f", "json", "list", "cards") or []:
         if c["name"] == CARD:
             out["profile"] = c["active_profile"]
-    b = EARBUDS and js("busctl", "--json=short", "get-property", "org.bluez", f"/org/bluez/hci0/dev_{EARBUDS}", "org.bluez.Battery1", "Percentage")
+    b = EARBUDS and js("busctl", "--json=short", "get-property", "org.bluez", f"/org/bluez/{ADAPTER}/dev_{EARBUDS}", "org.bluez.Battery1", "Percentage")
     out["battery"] = b["data"] if b else None
     return out

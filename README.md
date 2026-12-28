@@ -16,7 +16,14 @@ Music controls and a live EQ for Bluetooth earbuds on Linux. It controls whateve
 
 Needs PipeWire with WirePlumber 0.5+, `pipewire-pulse`, PyQt6, and `plasma-browser-integration` for artist and artwork from browsers.
 
+    gh repo clone mattarvon/afterglow ~/Projects/afterglow
+    cd ~/Projects/afterglow
     ./install.sh
+
+It checks for anything missing first. To update later: `git pull && ./install.sh`, then quit and reopen the app.
+
+To bring your presets, kept settings and measured songs from another computer, copy `~/.config/afterglow/state.json`
+and `~/.local/share/afterglow/songs.json` across while the app is closed.
 
 Connect your earbuds first: the installer uses whichever Bluetooth audio device is connected and remembers it.
 To switch to a different pair, run `./install.sh AA:BB:CC:DD:EE:FF` (find the address with `bluetoothctl devices`).
