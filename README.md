@@ -1,0 +1,34 @@
+# Afterglow
+
+Music controls and a live EQ for Bluetooth earbuds on Linux. It controls whatever is already playing
+(Spotify in a browser, YouTube, any MPRIS player) and shapes the sound through PipeWire.
+
+- 12 presets, each with a reason behind it. Default: Rock.
+- Suggests an EQ for every artist by blending settings for their genres, and applies it automatically.
+- **Keep** locks in a setting for one artist or a whole genre. **Back to auto** undoes that.
+- Draggable 10-band curve, plus bass, treble and stereo width. Save your own presets.
+- Lowers the level automatically to make room for boosts, so the EQ doesn't cause clipping.
+- Warns when an app drops the earbuds to call quality, with a one-click fix.
+
+## Install
+
+Needs PipeWire with WirePlumber 0.5+, `pipewire-pulse`, PyQt6, and `plasma-browser-integration` for artist and artwork from browsers.
+
+    ./install.sh
+
+Connect your earbuds first: the installer uses whichever Bluetooth audio device is connected and remembers it.
+To switch to a different pair, run `./install.sh AA:BB:CC:DD:EE:FF` (find the address with `bluetoothctl devices`).
+
+## Files
+
+- `engine.py`: EQ maths, presets, artist list, PipeWire and player control
+- `suggest.py`: genre lookup and per-artist suggestions
+- `afterglow.py`: the window
+- `tests/test_afterglow.py`: run with `QT_QPA_PLATFORM=offscreen`
+
+The EQ keeps working when the app is closed. Artist matching needs the app running (it stays in the tray).
+
+## Privacy
+
+To find genres, the app sends the name of the artist you're playing to [MusicBrainz](https://musicbrainz.org), once per
+artist, and remembers the answer. Turn this off from the tray icon with **Look up genres online**.

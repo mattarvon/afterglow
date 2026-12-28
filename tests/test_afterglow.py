@@ -1,0 +1,62 @@
+"""Run: QT_QPA_PLATFORM=offscreen python3 tests/test_afterglow.py   (never touches real settings, audio or the network)"""
+import json, sys, tempfile
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import engine as E, suggest as G
+tmp = Path(tempfile.mkdtemp())
+E.STATE, E.CONF, G.CACHE = tmp / "state.json", tmp / "eq.conf", tmp / "genres.json"
+E.DEVICE = tmp / "device"
+E.read_player = lambda: None
+E.run = lambda *a, **k: ""
+assert not E.find_device()
+E.DEVICE.write_text("00:11:22:33:44:55\n"); assert E.find_device() and E.SINK == "bluez_output.00_11_22_33_44_55.1"
+G.Lookup.want = lambda *a: None
+import afterglow as A
+from PyQt6.QtCore import Qt
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication
+
+for n, v in {**E.PRESETS, **{g: x[0] for g, x in G.GENRES.items()}}.items():
+    assert max(E.response(v)) + E.preamp_db(v) < 0.01, f"{n} could clip"
+assert set(E.PRESETS) == set(E.ABOUT) and set(E.ARTISTS) <= set(G.GENRES)
+for tag, g in (("dream pop", "Shoegaze"), ("doom metal", "Doom"), ("post-punk", "Post-Punk"), ("pop punk", "Punk"),
+               ("trap", "Hip-Hop"), ("synth-pop", "Darkwave"), ("hard rock", "Classic Rock"), ("sillyname", None)):
+    assert G.genre_of(tag) == g, (tag, G.genre_of(tag))
+assert G.suggest("Nobody", None)["name"] == "Rock" and G.suggest("Nobody", [])["genre"] is None
+mix = G.suggest("Nobody", [["darkwave", 5], ["shoegaze", 5]])
+assert mix["name"] == "Darkwave + Shoegaze" and mix["values"]["width"] in (1.15, 1.2)
+
+app = QApplication([])
+w = A.Window(); w.show()
+song = lambda a: dict(name="x", playing=True, title="t", artist=a, album="", art="", length=10**8, pos=0, track="/t", can_seek=True)
+play = lambda a: w.on_player(song(a))
+play("Sleep"); assert (w.st["name"], w.source) == ("Doom", "auto")
+play("Drab Majesty, Rachel Goswell"); assert w.st["name"] == "Darkwave"
+# a late answer refines the automatic setting...
+play("New Band"); assert w.st["name"] == "Rock"
+w.look.cache["new band"] = [["shoegaze", 4]]; w.on_genres("New Band"); assert w.st["name"] == "Shoegaze"
+# ...but never replaces a manual choice or edit
+w.look.cache["other"] = None; play("Other"); w.pick("Metal"); w.look.cache["other"] = [["doom metal", 3]]; w.on_genres("Other")
+assert w.st["name"] == "Metal" and w.use.isVisible()
+w.use.click(); assert w.st["name"] == "Doom"
+# keep for an artist, come back, then return to auto
+w.bass.sl.setValue(4); assert w.dirty(); w.do_keep("artists"); assert w.source == "artist" and not w.dirty()
+play("Sleep"); play("Other"); assert w.st["values"]["bass"] == 2 and w.forget.isVisible()
+w.do_forget(); assert w.source == "auto" and w.st["values"]["bass"] != 2
+# keep for a genre reaches other artists in it; the artist's own setting still wins
+play("Other"); w.pick("Flat"); w.do_keep("genres"); play("Sleep"); assert (w.st["name"], w.source) == ("Flat", "genre")
+w.pick("Metal"); w.do_keep("artists"); play("Other"); play("Sleep"); assert w.st["name"] == "Metal"
+w.do_forget(); w.do_forget(); assert w.st["name"] == "Doom" and not w.st["genres"]
+# auto off leaves the sound alone
+w.auto.setChecked(False); w.pick("Flat"); play("Drab Majesty"); assert w.st["name"] == "Flat" and w.use.isVisible(); w.auto.setChecked(True)
+# editing
+w.pick("Metal"); w.curve.sel = 0; QTest.keyClick(w.curve, Qt.Key.Key_Up); assert w.dirty() and E.PRESETS["Metal"]["bands"][0] == 0
+w.reset.click(); assert not w.dirty()
+A.QInputDialog.getText = staticmethod(lambda *a: ("Mine", True)); w.do_save(); assert w.st["name"] == "Mine" and "Mine" in w.chip
+w.on_audio(dict(node_id="1", sink="s", volume=40, profile="headset-head-unit", battery=50, on_buds=True)); assert w.banner.isVisible()
+# saved settings survive a restart, upgrade from the first version, and survive damage
+E.save_state(w.st); assert E.load_state() == w.st
+old = {"preset": "Doom", "values": E.PRESETS["Doom"], "artists": {"x": "Metal"}, "user_presets": {}}
+E.STATE.write_text(json.dumps(old)); up = E.load_state(); assert up["name"] == "Doom" and up["artists"]["x"]["name"] == "Metal"
+E.STATE.write_text("{broken"); assert E.load_state()["name"] == "Rock"
+print("all tests passed")
