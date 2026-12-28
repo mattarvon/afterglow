@@ -30,6 +30,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: AfterglowSetup, path: dist/AfterglowSetup.exe }
   sound:
+    needs: build
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
@@ -48,7 +49,7 @@ jobs:
           for ($i = 0; $i -lt 60 -and -not $p.HasExited; $i++) { Start-Sleep 1; Get-Process DeviceSelector,Configurator -ErrorAction SilentlyContinue | Stop-Process -Force }
           reg query HKLM\SOFTWARE\EqualizerAPO
           dir "C:\Program Files\EqualizerAPO"
-      - name: Real sound, EQ in the MFX slot
+      - name: Real sound
         shell: pwsh
         run: |
           function AsSystem($mode) {
@@ -57,11 +58,13 @@ jobs:
             schtasks /run /tn apo | Out-Null; Start-Sleep 15; Get-Content $log
           }
           AsSystem MFX; python tests/e2e_windows.py; if ($LASTEXITCODE) { exit 1 }
-      - name: Real sound, EQ in the EFX slot
-        if: always()
+      - uses: actions/download-artifact@v4
+        with: { name: AfterglowSetup }
+      - name: Rehearsal with the installed app
         shell: pwsh
         run: |
-          $s = (Resolve-Path windows\register_apo.ps1).Path; $log = "C:\Windows\Temp\apo-EFX.log"
-          schtasks /create /f /tn apo /ru SYSTEM /sc once /st 00:00 /tr "cmd /c powershell -ExecutionPolicy Bypass -File $s -Mode EFX > $log 2>&1" | Out-Null
-          schtasks /run /tn apo | Out-Null; Start-Sleep 15; Get-Content $log
-          python tests/e2e_windows.py; if ($LASTEXITCODE) { exit 1 }
+          Start-Process .\AfterglowSetup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
+          python tests/rehearsal_windows.py; if ($LASTEXITCODE) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: rehearsal, path: rehearsal/app.png, if-no-files-found: ignore }

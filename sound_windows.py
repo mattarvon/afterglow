@@ -324,6 +324,7 @@ class Capture:
     """What the default output is playing (never a microphone), as mono."""
 
     def __init__(self):
+        com()
         import pyaudiowpatch as pa
         self.q, self.pa, self.stream = queue.Queue(maxsize=200), pa.PyAudio(), None     # a new PyAudio sees the current output
         try:

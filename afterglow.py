@@ -749,7 +749,7 @@ def main():
     w = Window(); w.show()
     if shot:
         def grab():
-            w.grab().save(shot); w.ear._stop(); app.quit()
+            w.grab().save(shot); w.ear.save(); w.ear._stop(); app.quit()
         QTimer.singleShot(int(float(sys.argv[-1]) * 1000) if sys.argv[-1].isdigit() else 3500, grab); return app.exec()
     srv.newConnection.connect(lambda: (srv.nextPendingConnection().deleteLater(), w.raise_up()))
     app.setQuitOnLastWindowClosed(False)
