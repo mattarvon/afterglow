@@ -2,6 +2,8 @@
 import cmath, json, math, os, sys, time
 from pathlib import Path
 
+VERSION = "0.4.0"         # the release tag must match: installed copies compare against it
+
 if sys.platform == "win32":
     STATE = Path(os.environ.get("APPDATA", Path.home())) / "Afterglow/state.json"
     CACHE_DIR = DATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Afterglow/data"
@@ -161,7 +163,7 @@ def clean(v):
 def load_state():
     """name/values = what is playing now; base = what "Undo changes" returns to."""
     v = clean(PRESETS[DEFAULT])
-    st = {"name": DEFAULT, "values": v, "base": v, "enabled": True, "auto": True, "online": True, "song": True, "spectrum": True,
+    st = {"name": DEFAULT, "values": v, "base": v, "enabled": True, "auto": True, "online": True, "song": True, "spectrum": True, "updates": True,
           "user_presets": {}, "artists": {}, "genres": {}}
     try:
         d = json.loads(STATE.read_text(encoding="utf-8"))

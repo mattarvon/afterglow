@@ -24,6 +24,10 @@ Works with any output, not just Bluetooth. If you already had Equalizer APO sett
 they're also active and offers to use only its own (saving yours as `config.before-afterglow.txt`).
 If something's wrong, look at `%LOCALAPPDATA%\Afterglow\data\log.txt`.
 
+From version 0.4 the app keeps itself up to date: it downloads new versions in the background, checks each file against
+GitHub's record of it, and installs when you click **Update** or next open the app. Your settings are kept. To stop
+this, untick **Update automatically** in the tray icon's menu.
+
 ## Install on Linux
 
 Needs PipeWire with WirePlumber 0.5+, `pipewire-pulse`, PyQt6, and `plasma-browser-integration` for artist and artwork from browsers.
@@ -48,6 +52,7 @@ To switch to a different pair, run `./install.sh AA:BB:CC:DD:EE:FF` (find the ad
 - `windows/`, `.github/`: the Windows installer and its tests, which play real sound through a virtual sound card
 - `listen.py`: per-song measurement and correction
 - `why.py`: the explanations
+- `update.py`: finds and installs new versions
 - `suggest.py`: genre lookup and per-artist suggestions
 - `afterglow.py`: the window
 - `tests/`: `test_afterglow.py` and `test_linux.py` run anywhere on Linux with `QT_QPA_PLATFORM=offscreen`
@@ -58,6 +63,8 @@ The EQ keeps working when the app is closed. Artist matching needs the app runni
 
 To find genres, the app sends the name of the artist you're playing to [MusicBrainz](https://musicbrainz.org), once per
 artist, and remembers the answer. Turn this off from the tray icon with **Look up genres online**.
+
+The installed app asks GitHub whether there is a new version when it opens and every six hours.
 
 Song tuning listens only to the music going into the EQ, never the microphone. No audio is saved: just ten level
 readings per song, with its name, in `songs.json` on your computer.

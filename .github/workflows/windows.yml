@@ -1,7 +1,7 @@
 name: windows
 on:
   push:
-    branches: [main]
+    branches: [main, mac]
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,6 +19,7 @@ jobs:
         run: |
           python tests/test_windows.py; if ($LASTEXITCODE) { exit 1 }
           python tests/test_afterglow.py; if ($LASTEXITCODE) { exit 1 }
+          python tests/test_update.py; if ($LASTEXITCODE) { exit 1 }
       - name: Build
         run: |
           python windows/make_icon.py; if ($LASTEXITCODE) { exit 1 }
@@ -26,7 +27,7 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
-          & $iscc "/DVersion=0.3.${{ github.run_number }}" windows\afterglow.iss; if ($LASTEXITCODE) { exit 1 }
+          & $iscc "/DVersion=$(python -c 'import engine; print(engine.VERSION)')" windows\afterglow.iss; if ($LASTEXITCODE) { exit 1 }
       - uses: actions/upload-artifact@v4
         with: { name: AfterglowSetup, path: dist/AfterglowSetup.exe }
   sound:

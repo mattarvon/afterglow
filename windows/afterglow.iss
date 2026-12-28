@@ -27,3 +27,10 @@ Name: "{userprograms}\Afterglow"; Filename: "{app}\Afterglow.exe"
 Name: "{userdesktop}\Afterglow"; Filename: "{app}\Afterglow.exe"
 [Run]
 Filename: "{app}\Afterglow.exe"; Description: "Open Afterglow"; Flags: nowait postinstall skipifsilent
+; the app updating itself: open it again afterwards
+Filename: "{app}\Afterglow.exe"; Flags: nowait; Check: Relaunch
+[Code]
+function Relaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;

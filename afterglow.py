@@ -13,6 +13,7 @@ import engine as E
 import listen as L
 import sound as S
 import suggest as G
+import update as U
 import why as W
 
 BG, PANEL, LINE, TEXT, DIM = "#141517", "#1c1e21", "#2f3237", "#eceae6", "#a3a5aa"
@@ -44,6 +45,7 @@ class Bus(QObject):
     genres = pyqtSignal(str)
     heard = pyqtSignal(str)
     seen = pyqtSignal(object)
+    update = pyqtSignal(object)
 
 
 class Poller(threading.Thread):
@@ -380,7 +382,7 @@ class Window(QWidget):
         self.bus = Bus(); self.bus.player.connect(self.on_player); self.bus.audio.connect(self.on_audio)
         self.bus.genres.connect(self.on_genres); self.look = G.Lookup(self.bus.genres.emit)
         self.bus.seen.connect(self.curve.show_sound); self.bus.heard.connect(self.on_heard); self.ear = L.Listener(self.bus.heard.emit, self.bus.seen.emit); self.ear.start()
-        self.poll = Poller(self.bus); self.poll.start()
+        self.poll = Poller(self.bus); self.poll.start(); self.new = None; self.bus.update.connect(self.on_update)
 
     def save_all(self):
         E.save_state(self.st); S.persist(self.st["values"], self.st["enabled"])
@@ -452,6 +454,7 @@ class Window(QWidget):
         self.reset = QPushButton("Undo changes"); self.reset.clicked.connect(self.undo)
         for w in (self.save, self.reset): row.addWidget(w)
         row.addStretch(); self.stat = QLabel("Checking your sound\u2026"); self.stat.setObjectName("dim"); row.addWidget(self.stat)
+        self.upb = QPushButton(); self.upb.clicked.connect(self.do_update); self.upb.hide(); row.addWidget(self.upb)
         right.addLayout(row)
 
     def fill_chips(self):
@@ -579,6 +582,20 @@ class Window(QWidget):
         self.curve.after = bool(a and a["hears_eq"])
         self.ear.watch = bool(self.st["spectrum"] and self.isVisible() and not self.isMinimized() and p and p["playing"]
                               and a and a["eq"] and a["active"] and not a["call"])
+
+    def on_update(self, u):
+        self.new = u; self.upb.setText(f"Update to {u['version']}"); self.upb.show()
+        self.upb.setToolTip("Closes Afterglow, installs the new version and opens it again. Your settings are kept." if U.SELF else "Opens the download page.")
+
+    def do_update(self):
+        self.save_all()
+        if U.go(self.new): self.leave()
+
+    def leave(self):
+        self.quitting = True; self.save_all(); self.ear.save(); self.ear._stop(); QApplication.quit()
+
+    def set_updates(self, on):
+        self.st["updates"] = on; self.saver.start()
 
     def set_spectrum(self, on):
         self.st["spectrum"] = on; self.saver.start(); self.watch()
@@ -813,6 +830,7 @@ def main():
         s = QLocalSocket(); s.connectToServer("afterglow-ui")
         if s.waitForConnected(300): return 0          # already running: that copy shows its window
         QLocalServer.removeServer("afterglow-ui"); srv = QLocalServer(); srv.listen("afterglow-ui")
+        if U.at_start(E.load_state()): return 0
     w = Window(); w.show()
     if shot:
         def grab():
@@ -825,7 +843,11 @@ def main():
         m.addAction(t).triggered.connect(lambda _, f=f: f())
     m.addSeparator(); o = m.addAction("Look up genres online"); o.setCheckable(True); o.setChecked(w.st["online"]); o.toggled.connect(w.set_online)
     o = m.addAction("Live spectrum"); o.setCheckable(True); o.setChecked(w.st["spectrum"]); o.toggled.connect(w.set_spectrum)
-    m.addAction("Quit").triggered.connect(lambda: (setattr(w, "quitting", True), w.save_all(), w.ear.save(), w.ear._stop(), app.quit()))
+    if getattr(sys, "frozen", False) and U.asset_name():
+        o = m.addAction("Update automatically" if U.SELF else "Tell me about updates"); o.setCheckable(True); o.setChecked(w.st["updates"]); o.toggled.connect(w.set_updates)
+        U.Checker(w.st, w.bus.update.emit).start()
+    o = m.addAction(f"Afterglow {E.VERSION}"); o.setEnabled(False)
+    m.addAction("Quit").triggered.connect(w.leave)
     w.tray.setContextMenu(m)
     w.tray.activated.connect(lambda r: r == QSystemTrayIcon.ActivationReason.Trigger and (w.hide() if w.isVisible() else w.raise_up()))
     w.tray.show(); app.win = w

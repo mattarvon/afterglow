@@ -37,4 +37,16 @@ print("exit", r.returncode); print("log:", (data / "log.txt").read_text(encoding
 songs = json.loads((data / "songs.json").read_text(encoding="utf-8")) if (data / "songs.json").exists() else {}
 print("songs:", songs); assert (here / "app.png").exists() and p["art"]
 assert songs, "the installed app did not measure the song"
+
+# updating itself: a real download from the real releases, then the installer replaces and reopens the running app
+import update as U, engine as E
+real, E.VERSION = E.VERSION, "0.2"; u = U.latest(); print("latest:", u); f = U.download(u); assert f.stat().st_size == u["size"] and U.ready(); E.VERSION = real
+def running(): return {x.split('","')[1] for x in subprocess.run(["tasklist", "/fo", "csv", "/nh", "/fi", "imagename eq Afterglow.exe"], capture_output=True, text=True).stdout.splitlines() if "Afterglow.exe" in x}
+subprocess.Popen([str(app)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(8); old = running(); assert old, "app didn't open"
+U.install(Path("AfterglowSetup.exe").resolve())
+for _ in range(60):
+    time.sleep(1); now = running()
+    if now and not now & old: break
+print("before", old, "after", now); assert now and not now & old, "the update didn't close and reopen the app"
+time.sleep(5); assert running() == now; print((data / "log.txt").read_text(encoding="utf-8")); subprocess.run(["taskkill", "/F", "/IM", "Afterglow.exe"], capture_output=True)
 print("rehearsal passed")

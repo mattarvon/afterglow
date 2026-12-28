@@ -1,7 +1,7 @@
 #!/bin/bash
-# Builds dist/Afterglow-<chip>.dmg on a Mac. Usage: mac/build.sh [version]
+# Builds dist/Afterglow-<chip>.dmg on a Mac.
 set -euo pipefail
-cd "$(dirname "$0")/.."; arch=$(uname -m); version=${1:-0.4}
+cd "$(dirname "$0")/.."; arch=$(uname -m); version=$(python3 -c "import engine; print(engine.VERSION)")
 [ "$arch" = arm64 ] && chip=AppleSilicon || chip=Intel
 clang++ -std=c++17 -O2 -Wall -fobjc-arc -target "$arch-apple-macos14.2" mac/tap.mm -o afterglow-tap \
   -framework CoreAudio -framework AudioToolbox -framework Foundation

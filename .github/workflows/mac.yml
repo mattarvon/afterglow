@@ -22,8 +22,8 @@ jobs:
       - run: pip install -r mac/requirements.txt pyinstaller sounddevice numpy mutagen
       - name: Tests
         env: { QT_QPA_PLATFORM: offscreen }
-        run: python tests/test_mac.py && python tests/test_afterglow.py
-      - run: mac/build.sh 0.4.${{ github.run_number }}
+        run: python tests/test_mac.py && python tests/test_afterglow.py && python tests/test_update.py
+      - run: mac/build.sh
       - uses: actions/upload-artifact@v4
         with: { name: "Afterglow-${{ matrix.chip }}", path: "dist/*.dmg" }
       - name: Virtual sound card
