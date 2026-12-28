@@ -35,6 +35,38 @@ def band_power(samples, rate=RATE):
     return [sum(p[edge(f / math.sqrt(2)):max(edge(f / math.sqrt(2)) + 1, edge(f * math.sqrt(2)))]) for f in E.FREQS]
 
 
+# ---- live spectrum: 48 bars, 25 times a second
+BARS = [28 * (17000 / 28) ** (i / 47) for i in range(48)]
+_M = 1024
+_HANN = [0.5 - 0.5 * math.cos(2 * math.pi * i / _M) for i in range(_M)]
+
+
+def spectrum(samples, rate=RATE):
+    """dB per bar, tilted so typical music looks level. Needs 4096 samples.
+
+    Two looks for the price of one: the last 21 ms for the highs, and 85 ms at a quarter of the rate for the lows.
+    Two real signals can share one complex FFT and be separated afterwards."""
+    fast = samples[-_M:]
+    s = samples[-4 * _M:]
+    slow = [(a + b + c + d) / 4 for a, b, c, d in zip(s[0::4], s[1::4], s[2::4], s[3::4])]
+    z = fft([complex(a, b) * w for a, b, w in zip(fast, slow, _HANN)])
+    out, half = [], 2 ** (0.5 * math.log2(17000 / 28) / 47)
+    for f in BARS:
+        low = f < 1200
+        hz = (rate / 4 if low else rate) / _M
+        a, b = f / half / hz, f * half / hz
+        k0 = max(1, round(a)); k1 = min(_M // 2 - 1, max(k0, math.ceil(b) - 1))
+        if k0 > _M // 2 - 1:
+            out.append(-99.0); continue
+        p = 0.0
+        for k in range(k0, k1 + 1):
+            u, v = z[k], z[_M - k].conjugate()
+            p += abs((u - v) if low else (u + v)) ** 2
+        p *= (b - a) / (k1 - k0 + 1)          # narrow bars share a frequency step; keep their level fair
+        out.append(10 * math.log10(p / (32768 * _M / 2) ** 2 + 1e-10) + 1.5 * math.log2(f / 1000))
+    return out
+
+
 def levels(power):
     """Band powers -> dB, centred on the 62 Hz to 8 kHz bands so overall loudness doesn't matter."""
     db = [10 * math.log10(max(p, 1e-12)) for p in power]
@@ -72,8 +104,9 @@ def song_key(artist, title):
 class Listener(threading.Thread):
     """Calls heard(key) every couple of seconds while a song is being measured."""
 
-    def __init__(self, heard):
+    def __init__(self, heard, seen=None):
         super().__init__(daemon=True)
+        self.seen, self.watch = seen, False      # seen(bars) is called for the live spectrum while watch is on
         self.heard, self.key, self.node, self.cap = heard, None, None, None
         self.eq = None          # the EQ in use, when the sound we hear has already been through it
         try:
@@ -99,21 +132,21 @@ class Listener(threading.Thread):
 
     def run(self):
         cur = node = None
-        total, secs, since, last, buf = [0.0] * 10, 0.0, 0.0, 0.0, b""
+        total, secs, since, last, buf, tail, drawn = [0.0] * 10, 0.0, 0.0, 0.0, b"", b"", 0.0
         while True:
-            key = self.key
+            key, watch = self.key, self.watch and self.seen
             if key != cur or self.node != node:
                 if cur and secs >= START:
                     self.save()
-                if self.node != node or not key:
+                if self.node != node or not (key or watch):
                     self._stop()
                 old = self.songs.get(key)
                 secs = min(old["secs"], 180.0) if old else 0.0
                 total = [10 ** (d / 10) * secs for d in old["levels"]] if old else [0.0] * 10
                 gain = None
                 cur, node, since, last, buf = key, self.node, time.monotonic(), secs, b""
-            if not key or not node:
-                time.sleep(0.3); continue
+            if not node or not (key or watch):
+                self._stop(); tail = b""; time.sleep(0.3); continue
             if not self.cap:
                 try:
                     self.cap = S.Capture()
@@ -125,6 +158,16 @@ class Listener(threading.Thread):
                 print("listening stopped:", e); data = None
             if data is None:                            # the output changed or went away
                 self._stop(); time.sleep(1); continue
+            if watch and data:
+                tail = (tail + data)[-8192:]
+                if len(tail) == 8192 and time.monotonic() - drawn > 0.03:
+                    drawn = time.monotonic()
+                    try:
+                        self.seen(spectrum(array.array("h", tail), self.cap.rate))
+                    except RuntimeError:
+                        self._stop(); return
+            if not key:
+                buf = b""; continue
             buf += data
             step = self.cap.rate // 4 * 2
             if len(buf) < max(step, N * 2):

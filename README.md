@@ -9,6 +9,7 @@ most players) and shapes the sound on its way to your ears.
 - **Tune to each song** measures a song's balance as it plays and corrects it by up to 3 dB. Songs are remembered.
 - Explains in a sentence what each control does and why it's set that way.
 - Draggable 10-band curve, plus bass, treble and stereo width. Save your own presets.
+- Live spectrum behind the curve shows the music as you hear it, EQ included. Turn it off from the tray icon.
 - Lowers the level automatically to make room for boosts, so the EQ doesn't cause clipping.
 - Warns when an app drops the earbuds to call quality, with a one-click fix.
 

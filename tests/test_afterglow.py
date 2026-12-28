@@ -32,6 +32,10 @@ import math
 for i, f in enumerate(E.FREQS):
     pw = L.band_power([int(8000 * math.sin(2 * math.pi * f * n / L.RATE)) for n in range(L.N)])
     assert max(range(10), key=lambda b: pw[b]) == i, f
+for f in (40, 100, 440, 1000, 1500, 5000, 12000):      # live spectrum: a tone lights up its own bar, equally at any pitch
+    s = L.spectrum([int(8000 * math.sin(2 * math.pi * f * n / L.RATE)) for n in range(4096)]); b = max(range(48), key=lambda i: s[i])
+    assert abs(math.log2(L.BARS[b] / f)) < 0.3, (f, L.BARS[b])
+assert max(L.spectrum([0] * 4096)) < -75
 ref = L.reference({}); boomy = list(ref); boomy[3] += 8; huge = [r + 30 * (-1) ** (i // 3) for i, r in enumerate(ref)]
 assert L.correction(ref, ref, 60) == [0.0] * 10
 c = L.correction(boomy, ref, 60); assert min(c) == c[3] == -2.0 and L.correction(boomy, ref, 5) == [0.0] * 10
@@ -77,6 +81,13 @@ A.QInputDialog.getText = staticmethod(lambda *a: ("Mine", True)); w.do_save(); a
 w.on_audio(dict(AUDIO, call=True, problem="Mic in use", fix="Fix")); assert w.banner.isVisible() and w.ear.key is None
 # when we can only hear the music after the EQ, the EQ is subtracted again
 w.on_audio(dict(AUDIO, hears_eq=True)); assert w.ear.eq and not w.banner.isVisible(); w.on_audio(dict(AUDIO)); assert w.ear.eq is None
+# the live spectrum runs only while it can be seen, shows what the EQ does, and fades out when the music stops
+play("Sleep"); assert w.ear.watch; w.hide(); assert not w.ear.watch; w.show(); assert w.ear.watch
+w.set_spectrum(False); assert not w.ear.watch; w.set_spectrum(True); w.on_player(dict(song("Sleep"), playing=False)); assert not w.ear.watch
+w.pick("Flat"); c = w.curve; [c.show_sound([-40.0] * 48) for _ in range(90)]; flat = list(c.bars)
+w.pick("Rock"); [c.show_sound([-40.0] * 48) for _ in range(90)]; assert c.bars[2] > flat[2] + 0.05 and abs(c.bars[24] - flat[24]) < 0.06
+w.on_audio(dict(AUDIO, hears_eq=True)); [c.show_sound([-40.0] * 48) for _ in range(90)]; assert abs(c.bars[2] - flat[2]) < 0.02; w.on_audio(dict(AUDIO))
+[c.sink() for _ in range(60)]; assert not any(c.bars)
 # saved settings survive a restart, upgrade from the first version, and survive damage
 E.save_state(w.st); assert E.load_state() == w.st
 old = {"preset": "Doom", "values": E.PRESETS["Doom"], "artists": {"x": "Metal"}, "user_presets": {}}

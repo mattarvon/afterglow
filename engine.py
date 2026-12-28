@@ -161,7 +161,7 @@ def clean(v):
 def load_state():
     """name/values = what is playing now; base = what "Undo changes" returns to."""
     v = clean(PRESETS[DEFAULT])
-    st = {"name": DEFAULT, "values": v, "base": v, "enabled": True, "auto": True, "online": True, "song": True,
+    st = {"name": DEFAULT, "values": v, "base": v, "enabled": True, "auto": True, "online": True, "song": True, "spectrum": True,
           "user_presets": {}, "artists": {}, "genres": {}}
     try:
         d = json.loads(STATE.read_text(encoding="utf-8"))

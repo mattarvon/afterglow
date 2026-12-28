@@ -43,6 +43,7 @@ class Bus(QObject):
     audio = pyqtSignal(object)
     genres = pyqtSignal(str)
     heard = pyqtSignal(str)
+    seen = pyqtSignal(object)
 
 
 class Poller(threading.Thread):
@@ -76,6 +77,9 @@ class Curve(QWidget):
     def __init__(self):
         super().__init__()
         self.v, self.on, self.accent, self.extra = E.P(), True, QColor(ACCENT), None
+        self.bars, self.top, self.after, self._heard = [0.0] * len(L.BARS), -30.0, False, (None, None)
+        self.fade = QTimer(self); self.fade.setInterval(40); self.fade.timeout.connect(self.sink)
+        self.quiet = QTimer(self); self.quiet.setSingleShot(True); self.quiet.setInterval(200); self.quiet.timeout.connect(self.fade.start)
         self.sel, self.hover, self.drag = 5, None, None
         self.setMinimumSize(440, 240)
         self.setMouseTracking(True)
@@ -86,6 +90,30 @@ class Curve(QWidget):
     def load(self, v, on):
         self.v, self.on = v, on
         self.resp = E.response(v)
+        self.update()
+
+    def heard_curve(self):
+        """The full EQ including the song's correction, worked out only when it changes."""
+        k = (self.v["bass"], self.v["treble"], *self.v["bands"], *(self.extra or ()))
+        if self._heard[0] != k:
+            self._heard = (k, E.response(E.with_song(self.v, self.extra)) if self.extra else self.resp)
+        return self._heard[1]
+
+    def show_sound(self, db):
+        """One frame of the live spectrum. Bars jump up and fall gently; the scale follows how loud the music is."""
+        loud = max(db)
+        self.top = max(loud, self.top - 0.12, -70)
+        eq = self.heard_curve() if self.on and not self.after else None
+        last = len(E.GRID) - 1
+        for i, (f, d) in enumerate(zip(L.BARS, db)):
+            g = eq[round(last * math.log(f / 20) / math.log(1000))] if eq else 0
+            h = max(0.0, min(1.25, 1 + (d + g - self.top) / 42)) if loud > -85 else 0.0
+            self.bars[i] = max(h, self.bars[i] - 0.045) if h < self.bars[i] else self.bars[i] + 0.7 * (h - self.bars[i])
+        self.fade.stop(); self.quiet.start(); self.update()
+
+    def sink(self):
+        self.bars = [max(0.0, b - 0.045) for b in self.bars]
+        if not any(self.bars): self.fade.stop()
         self.update()
 
     def x(self, f):
@@ -177,6 +205,13 @@ class Curve(QWidget):
         for hz, lab in zip(E.FREQS, self.LABELS):
             p.drawText(QRectF(self.x(hz) - 20, self.height() - self.B + 8, 40, 16), Qt.AlignmentFlag.AlignCenter, lab)
         col = self.accent if self.on else QColor("#6d7076")
+        if any(self.bars):
+            c = QColor(col); c.setAlpha(52); p.setPen(Qt.PenStyle.NoPen); p.setBrush(c)
+            base, tall = self.height() - self.B, (self.height() - self.T - self.B) * 0.72
+            wide = (self.x(L.BARS[1]) - self.x(L.BARS[0])) - 2
+            for f, b in zip(L.BARS, self.bars):
+                if b > 0.004: p.drawRect(QRectF(self.x(f) - wide / 2, base - b * tall, wide, b * tall))
+            p.setBrush(Qt.BrushStyle.NoBrush)
         path = QPainterPath()
         for i, (hz, db) in enumerate(zip(E.GRID, self.resp)):
             q = QPointF(self.x(hz), self.y(db))
@@ -188,7 +223,7 @@ class Curve(QWidget):
         p.setPen(QPen(col, 2.5)); p.drawPath(path)
         if self.on and self.extra and any(self.extra):      # dashed: what you hear with the song's correction
             tuned = QPainterPath()
-            for i, (hz, db) in enumerate(zip(E.GRID, E.response(E.with_song(self.v, self.extra)))):
+            for i, (hz, db) in enumerate(zip(E.GRID, self.heard_curve())):
                 q = QPointF(self.x(hz), self.y(db))
                 tuned.lineTo(q) if i else tuned.moveTo(q)
             p.setBrush(Qt.BrushStyle.NoBrush); p.setPen(QPen(QColor(TEXT), 1.5, Qt.PenStyle.DashLine)); p.drawPath(tuned)
@@ -344,7 +379,7 @@ class Window(QWidget):
         self.tick = QTimer(self, interval=250, timeout=self.show_pos); self.tick.start()
         self.bus = Bus(); self.bus.player.connect(self.on_player); self.bus.audio.connect(self.on_audio)
         self.bus.genres.connect(self.on_genres); self.look = G.Lookup(self.bus.genres.emit)
-        self.bus.heard.connect(self.on_heard); self.ear = L.Listener(self.bus.heard.emit); self.ear.start()
+        self.bus.seen.connect(self.curve.show_sound); self.bus.heard.connect(self.on_heard); self.ear = L.Listener(self.bus.heard.emit, self.bus.seen.emit); self.ear.start()
         self.poll = Poller(self.bus); self.poll.start()
 
     def save_all(self):
@@ -536,6 +571,25 @@ class Window(QWidget):
             self.send(); self.show_values()
         ok = self.tuning() and p["playing"] and a and a["eq"] and a["active"] and not a["call"]
         self.ear.set(song if ok else None, a["eq"] if a else None)
+        self.watch()
+
+    def watch(self):
+        """Only work out the live spectrum while someone can see it."""
+        p, a = self.p, self.audio
+        self.curve.after = bool(a and a["hears_eq"])
+        self.ear.watch = bool(self.st["spectrum"] and self.isVisible() and not self.isMinimized() and p and p["playing"]
+                              and a and a["eq"] and a["active"] and not a["call"])
+
+    def set_spectrum(self, on):
+        self.st["spectrum"] = on; self.saver.start(); self.watch()
+
+    def showEvent(self, e): super().showEvent(e); self.watch()
+
+    def hideEvent(self, e): super().hideEvent(e); self.watch()
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        if e.type() == QEvent.Type.WindowStateChange: self.watch()
 
     def on_heard(self, key):
         if key != self.song: return
@@ -770,6 +824,7 @@ def main():
     for t, f in (("Show Afterglow", w.raise_up), ("Play or pause", w.toggle_play), ("Next track", lambda: w.media("Next"))):
         m.addAction(t).triggered.connect(lambda _, f=f: f())
     m.addSeparator(); o = m.addAction("Look up genres online"); o.setCheckable(True); o.setChecked(w.st["online"]); o.toggled.connect(w.set_online)
+    o = m.addAction("Live spectrum"); o.setCheckable(True); o.setChecked(w.st["spectrum"]); o.toggled.connect(w.set_spectrum)
     m.addAction("Quit").triggered.connect(lambda: (setattr(w, "quitting", True), w.save_all(), w.ear.save(), w.ear._stop(), app.quit()))
     w.tray.setContextMenu(m)
     w.tray.activated.connect(lambda r: r == QSystemTrayIcon.ActivationReason.Trigger and (w.hide() if w.isVisible() else w.raise_up()))

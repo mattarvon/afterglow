@@ -241,7 +241,7 @@ class Capture:
         # dont-reconnect: if the EQ goes away this must end, not fall back to the microphone
         self.proc = subprocess.Popen(
             ["parec", "-d", NODE + ".monitor", "--format=s16le", "--rate=48000", "--channels=1", "--raw",
-             "--latency-msec=250", "--property=node.dont-reconnect=true", "--property=media.name=afterglow-listen"],
+             "--latency-msec=40", "--property=node.dont-reconnect=true", "--property=media.name=afterglow-listen"],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         os.set_blocking(self.proc.stdout.fileno(), False)
 
