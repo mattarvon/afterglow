@@ -1,7 +1,7 @@
 # Afterglow
 
-Music controls and a live EQ for Bluetooth earbuds on Linux. It controls whatever is already playing
-(Spotify in a browser, YouTube, any MPRIS player) and shapes the sound through PipeWire.
+Music controls and a live EQ for Linux and Windows. It controls whatever is already playing (Spotify, YouTube and
+most players) and shapes the sound on its way to your ears.
 
 - 12 presets, each with a reason behind it. Default: Rock.
 - Suggests an EQ for every artist by blending settings for their genres, and applies it automatically.
@@ -12,7 +12,18 @@ Music controls and a live EQ for Bluetooth earbuds on Linux. It controls whateve
 - Lowers the level automatically to make room for boosts, so the EQ doesn't cause clipping.
 - Warns when an app drops the earbuds to call quality, with a one-click fix.
 
-## Install
+## Install on Windows
+
+1. Install [Equalizer APO](https://sourceforge.net/projects/equalizerapo/). When it lists your sound outputs, tick the
+   ones you listen on, and restart Windows when it asks.
+2. Download `AfterglowSetup.exe` from this repo's **Releases** page and run it. Windows may warn that it doesn't
+   recognise the app, because it isn't signed: choose **More info**, then **Run anyway**.
+
+Works with any output, not just Bluetooth. If you already had Equalizer APO settings, they're kept: the app tells you
+they're also active and offers to use only its own (saving yours as `config.before-afterglow.txt`).
+If something's wrong, look at `%LOCALAPPDATA%\Afterglow\data\log.txt`.
+
+## Install on Linux
 
 Needs PipeWire with WirePlumber 0.5+, `pipewire-pulse`, PyQt6, and `plasma-browser-integration` for artist and artwork from browsers.
 
@@ -23,19 +34,22 @@ Needs PipeWire with WirePlumber 0.5+, `pipewire-pulse`, PyQt6, and `plasma-brows
 It checks for anything missing first. To update later: `git pull && ./install.sh`, then quit and reopen the app.
 
 To bring your presets, kept settings and measured songs from another computer, copy `~/.config/afterglow/state.json`
-and `~/.local/share/afterglow/songs.json` across while the app is closed.
+and `~/.local/share/afterglow/songs.json` across while the app is closed. On Windows they go in
+`%APPDATA%\Afterglow\state.json` and `%LOCALAPPDATA%\Afterglow\data\songs.json`.
 
 Connect your earbuds first: the installer uses whichever Bluetooth audio device is connected and remembers it.
 To switch to a different pair, run `./install.sh AA:BB:CC:DD:EE:FF` (find the address with `bluetoothctl devices`).
 
 ## Files
 
-- `engine.py`: EQ maths, presets, artist list, PipeWire and player control
+- `engine.py`: EQ maths, presets, artist list, saved settings
+- `sound_linux.py`, `sound_windows.py`: the EQ, player and volume on each system
+- `windows/`, `.github/`: the Windows installer and its tests, which play real sound through a virtual sound card
 - `listen.py`: per-song measurement and correction
 - `why.py`: the explanations
 - `suggest.py`: genre lookup and per-artist suggestions
 - `afterglow.py`: the window
-- `tests/test_afterglow.py`: run with `QT_QPA_PLATFORM=offscreen`
+- `tests/`: `test_afterglow.py` and `test_linux.py` run anywhere on Linux with `QT_QPA_PLATFORM=offscreen`
 
 The EQ keeps working when the app is closed. Artist matching needs the app running (it stays in the tray).
 
@@ -45,4 +59,4 @@ To find genres, the app sends the name of the artist you're playing to [MusicBra
 artist, and remembers the answer. Turn this off from the tray icon with **Look up genres online**.
 
 Song tuning listens only to the music going into the EQ, never the microphone. No audio is saved: just ten level
-readings per song, with its name, in `~/.local/share/afterglow/songs.json` on your computer.
+readings per song, with its name, in `songs.json` on your computer.
