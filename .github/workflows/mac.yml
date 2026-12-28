@@ -27,18 +27,20 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: "Afterglow-${{ matrix.chip }}", path: "dist/*.dmg" }
       - name: Virtual sound card
-        uses: LABSN/sound-ci-helpers@v1
-      - name: Allow sound capture (this test machine only)
         run: |
-          system_profiler SPAudioDataType | head -40; sw_vers
-          for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
-            echo "== $db"; sudo sqlite3 "$db" "select service, client, client_type, auth_value from access" || true
-            cols=$(sudo sqlite3 "$db" "select group_concat(name) from pragma_table_info('access') where name<>'service'")
-            for s in kTCCServiceAudioCapture kTCCServiceMicrophone kTCCServiceScreenCapture; do
-              sudo sqlite3 "$db" "insert or ignore into access(service,$cols) select '$s',$cols from access where service in ('kTCCServiceMicrophone','kTCCServiceScreenCapture','kTCCServicePostEvent') and auth_value=2" || true
-            done
+          brew install --quiet blackhole-2ch switchaudio-osx; sudo killall coreaudiod || true; sleep 5
+          SwitchAudioSource -a; SwitchAudioSource -t output -s "BlackHole 2ch"
+      - name: Allow sound capture and controlling Music (this test machine only)
+        run: |
+          db="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
+          cols=$(sqlite3 "$db" "select group_concat(name) from pragma_table_info('access') where name<>'service'")
+          for s in kTCCServiceAudioCapture kTCCServiceMicrophone; do
+            sqlite3 "$db" "insert or ignore into access(service,$cols) select '$s',$cols from access where service in ('kTCCServiceMicrophone','kTCCServiceScreenCapture') and auth_value=2"
           done
-          sudo killall tccd || true
+          rest=$(sqlite3 "$db" "select group_concat(name) from pragma_table_info('access') where name not in ('indirect_object_identifier','indirect_object_code_identity')")
+          sqlite3 "$db" "insert or ignore into access($rest,indirect_object_identifier,indirect_object_code_identity) select $rest,'com.apple.Music',null from access where service='kTCCServiceAppleEvents' and auth_value=2 group by client"
+          sqlite3 "$db" "select service,client,auth_value,indirect_object_identifier from access where service='kTCCServiceAudioCapture' or indirect_object_identifier='com.apple.Music'"
+          killall tccd || true; sudo killall tccd || true
       - name: Real sound
         timeout-minutes: 6
         env: { PYTHONUNBUFFERED: "1" }

@@ -13,7 +13,8 @@ from mutagen.mp4 import MP4, MP4Cover
 from PyQt6.QtGui import QColor, QImage
 im = QImage(300, 300, QImage.Format.Format_RGB32); im.fill(QColor("#7a4fb0")); im.save(str(here / "c.png"))
 t = MP4(str(here / "s.m4a")); t["\xa9nam"], t["\xa9ART"], t["\xa9alb"], t["covr"] = "Dragonaut é", "Sleep", "Holy Mountain", [MP4Cover((here / "c.png").read_bytes(), MP4Cover.FORMAT_PNG)]; t.save()
-r = subprocess.run(["osascript", "-e", f'tell application "Music" to play POSIX file "{here / "s.m4a"}"'], capture_output=True, text=True, timeout=120); print("play:", r)
+subprocess.run(["open", "-g", "-a", "Music"]); time.sleep(12)
+r = subprocess.run(["osascript", "-e", f'tell application "Music" to play POSIX file "{here / "s.m4a"}"'], capture_output=True, text=True, timeout=60); print("play:", r)
 p = None
 for n in range(30):
     time.sleep(1); p = S.read_player()
