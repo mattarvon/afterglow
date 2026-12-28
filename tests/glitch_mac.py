@@ -18,7 +18,7 @@ def listen(name, secs=40):
     x = np.concatenate(got)[R:]
     r = np.abs(x[2:] + x[:-2] - 2 * math.cos(2 * math.pi * 1000 / R) * x[1:-1])       # zero for a perfect 1 kHz tone
     bad = np.flatnonzero(r > 0.004); ev = bad[np.insert(np.diff(bad) > 480, 0, True)] if len(bad) else bad
-    q = np.abs(x) < 1e-6; print(f"{name:26} breaks {len(ev):4} in {len(x) / R:.0f}s at {[round(e / R, 2) for e in ev[:14]]}  silent {q.mean() * 100:.2f}%  recorder overruns {over[0]}  load {os.getloadavg()[0]:.1f}", flush=True)
+    q = np.abs(x) < 1e-6; print(f"{name:26} breaks {len(ev):4} in {len(x) / R:.0f}s at {[round(float(e) / R, 1) for e in ev[:8]]}  silent {q.mean() * 100:.2f}%  recorder overruns {over[0]}  load {os.getloadavg()[0]:.1f}", flush=True)
 
 
 def live():
@@ -28,12 +28,16 @@ def live():
     raise SystemExit("not live")
 
 
-listen("no helper")
-S.persist(E.PRESETS["Flat"], True); S.tap.start(); live(); listen("helper, flat")
-S.persist(E.PRESETS["Darkwave"], True); listen("helper, EQ")
-print({k: S.tap.info[k] for k in ("rate", "hz")})
-os.environ["AG_NODRIFT"] = "1"; S.tap.proc.kill(); time.sleep(4); live(); listen("no drift correction, EQ"); listen("no drift correction, again")
-listen("no helper again") if (setattr(S, "HELPER", "/nonexistent"), S.tap.proc.kill()) else None
-import suggest as G, urllib.request
-try: print(urllib.request.urlopen(urllib.request.Request("https://musicbrainz.org/ws/2/artist?query=sleep&fmt=json&limit=1", headers={"User-Agent": "Afterglow/1.0"}), timeout=15, context=G._trust()).status)
-except Exception as e: print("musicbrainz:", repr(e))
+S.persist(E.PRESETS["Darkwave"], True); real, off = S.HELPER, Path("/usr/bin/true"); S.HELPER = off; S.tap.start()
+
+
+def swap(helper, frames="1024"):
+    os.environ["AFTERGLOW_FRAMES"] = frames; S.HELPER = helper
+    if S.tap.proc: S.tap.proc.kill()
+    time.sleep(3)
+    if helper == real: live(); time.sleep(1); print("frames", S.tap.info["frames"])
+
+
+for _ in range(3):
+    swap(off); listen("no helper", 21); swap(real, "512"); listen("EQ, 512 frames", 21); swap(real); listen("EQ, 1024 frames", 21)
+

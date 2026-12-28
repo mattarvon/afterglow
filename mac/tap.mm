@@ -151,6 +151,7 @@ static bool othersPlaying() {
 static AudioObjectID output() { AudioObjectID d = 0; get(kAudioObjectSystemObject, kAudioHardwarePropertyDefaultOutputDevice, d); return d; }
 
 // ---- the tap ----
+static UInt32 frames_();
 static AudioObjectID tap = 0, agg = 0, dev = 0;
 static AudioDeviceIOProcID proc = nullptr;
 static double rate = 0, devRate = 0;
@@ -188,7 +189,7 @@ static std::string openTap(bool mute) {
         @(kAudioAggregateDeviceMainSubDeviceKey) : uid, @(kAudioAggregateDeviceIsPrivateKey) : @YES,
         @(kAudioAggregateDeviceIsStackedKey) : @NO, @(kAudioAggregateDeviceTapAutoStartKey) : @YES,
         @(kAudioAggregateDeviceSubDeviceListKey) : @[ @{@(kAudioSubDeviceUIDKey) : uid} ],
-        @(kAudioAggregateDeviceTapListKey) : @[ @{@(kAudioSubTapUIDKey) : d.UUID.UUIDString, @(kAudioSubTapDriftCompensationKey) : @(getenv("AG_NODRIFT") == nullptr)} ],
+        @(kAudioAggregateDeviceTapListKey) : @[ @{@(kAudioSubTapUIDKey) : d.UUID.UUIDString, @(kAudioSubTapDriftCompensationKey) : @YES} ],
     };
     e = AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)a, &agg);
     if (e || !agg) { closeTap(); return "device " + std::to_string(e); }
@@ -210,6 +211,9 @@ static std::string openTap(bool mute) {
         free(u);
         if (e) { closeTap(); return "couldn't leave the microphone closed " + std::to_string(e); }
     }
+    UInt32 frames = getenv("AFTERGLOW_FRAMES") ? atoi(getenv("AFTERGLOW_FRAMES")) : 1024;    // about 21 ms: rides out a busy moment
+    auto fr = at(kAudioDevicePropertyBufferFrameSize);
+    AudioObjectSetPropertyData(agg, &fr, 0, nullptr, sizeof frames, &frames);
     memset(z1, 0, sizeof z1); memset(z2, 0, sizeof z2);
     skip_ = std::max(1, (int)(rate / 44100)); skipN = 0; skipSum = 0;
     apply(true);
@@ -218,6 +222,8 @@ static std::string openTap(bool mute) {
     if (e) { closeTap(); return "start " + std::to_string(e); }
     return "";
 }
+
+static UInt32 frames_() { UInt32 n = 0; if (agg) get(agg, kAudioDevicePropertyBufferFrameSize, n); return n; }
 
 static void command(const std::string &line) {
     std::istringstream s(line); std::string what; s >> what;
@@ -289,7 +295,7 @@ int main() {
             NSDictionary *j = @{@"state" : st == Live ? @"live" : st == Probe ? @"probe" : @"idle", @"name" : text(o, kAudioObjectPropertyName),
                 @"uid" : text(o, kAudioDevicePropertyDeviceUID), @"volume" : v < 0 ? (id)NSNull.null : @((int)std::lround(v * 100)),
                 @"rate" : @(rate / skip_), @"hz" : @(hz), @"bluetooth" : @(bt), @"others" : @(others), @"proven" : @(proven),
-                @"error" : @(err.c_str())};
+                @"error" : @(err.c_str()), @"frames" : @(frames_())};
             NSMutableData *d = [[NSJSONSerialization dataWithJSONObject:j options:0 error:nil] mutableCopy];
             [d appendBytes:"\n" length:1];
             write(2, d.bytes, d.length);

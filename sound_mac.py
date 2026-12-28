@@ -60,7 +60,7 @@ class Tap:
                     except queue.Full:
                         pass
             print("the EQ helper stopped:", p.wait()); self.info = {}
-            wait = 1 if time.monotonic() - began > 60 else min(60, wait * 2)
+            wait = 1 if time.monotonic() - began > 10 else min(20, wait * 2)
             time.sleep(wait)
 
     def _status(self, p):

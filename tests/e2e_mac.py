@@ -55,8 +55,8 @@ ear.set(None, None)
 wk = S.Worker(); wk.start(); before = S.read_audio()["volume"]; wk.volume(37); time.sleep(1.5); print("volume", before, "->", S.read_audio()["volume"])
 if before is not None: assert S.read_audio()["volume"] == 37; wk.volume(before); time.sleep(1)
 # if the helper dies, the original sound must come back by itself, and the EQ after it
-S.tap.proc.kill(); time.sleep(0.6); raw = [round(level(cable(), f), 1) for f in TONES]; print("helper dead ", raw); assert all(abs(a - b) < 0.5 for a, b in zip(raw, flat)), "sound changed level or vanished"
-until("the EQ to return", lambda: S.read_audio()["active"], 30); time.sleep(1); again = show("restarted", cable()); assert all(abs(a - b) < 0.6 for a, b in zip(again, eq))
+real, S.HELPER = S.HELPER, Path("/usr/bin/true"); S.tap.proc.kill(); time.sleep(1); raw = [round(level(cable(), f), 1) for f in TONES]; print("helper dead ", raw); S.HELPER = real; assert all(abs(a - b) < 0.5 for a, b in zip(raw, flat)), "sound changed level or vanished"
+until("the EQ to return", lambda: S.read_audio()["active"], 45); time.sleep(1); again = show("restarted", cable()); assert all(abs(a - b) < 0.6 for a, b in zip(again, eq))
 song.kill(); until("rest when the music stops", lambda: S.tap.info["state"] == "idle", 25)
 a = subprocess.run(["pmset", "-g", "assertions"], capture_output=True, text=True).stdout; print("\n".join(x for x in a.splitlines() if "coreaudiod" in x) or "nothing keeps the Mac awake")
 print("real sound test passed")
