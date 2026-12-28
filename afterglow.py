@@ -3,7 +3,7 @@
 import colorsys, html, math, sys, threading, time
 from pathlib import Path
 
-from PyQt6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import (QAction, QColor, QFont, QIcon, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap)
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket, QNetworkAccessManager, QNetworkRequest
 from PyQt6.QtWidgets import (QAbstractButton, QApplication, QCheckBox, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QMessageBox,
@@ -727,15 +727,28 @@ class Window(QWidget):
         self.show(); self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized); self.raise_(); self.activateWindow()
 
     def closeEvent(self, e):
-        if QSystemTrayIcon.isSystemTrayAvailable() and getattr(self, "tray", None): e.ignore(); self.hide()
-        else: self.save_all()
+        if QSystemTrayIcon.isSystemTrayAvailable() and getattr(self, "tray", None) and not getattr(self, "quitting", False): e.ignore(); self.hide()
+        else: self.save_all(); self.ear.save(); self.ear._stop()
+
+
+class App(QApplication):
+    """On a Mac, Cmd+Q must quit (closing the window only hides it) and clicking the Dock icon brings the window back."""
+    win = None
+
+    def event(self, e):
+        if sys.platform == "darwin" and self.win:
+            if e.type() == QEvent.Type.Quit:
+                self.win.quitting = True
+            elif e.type() == QEvent.Type.ApplicationActivate and not self.win.isVisible():
+                self.win.raise_up()
+        return super().event(e)
 
 
 def main():
-    if getattr(sys, "frozen", False):       # the built Windows app has no console, so keep a small log
+    if getattr(sys, "frozen", False):       # the built Windows and Mac apps have no console, so keep a small log
         E.DATA_DIR.mkdir(parents=True, exist_ok=True)
         sys.stdout = sys.stderr = open(E.DATA_DIR / "log.txt", "w", encoding="utf-8", buffering=1)
-    app = QApplication(sys.argv); app.setApplicationName("Afterglow"); app.setDesktopFileName("afterglow")
+    app = App(sys.argv); app.setApplicationName("Afterglow"); app.setDesktopFileName("afterglow")
     shot = sys.argv[sys.argv.index("--shot") + 1] if "--shot" in sys.argv else None
     stop = S.setup()
     if stop:
@@ -757,10 +770,10 @@ def main():
     for t, f in (("Show Afterglow", w.raise_up), ("Play or pause", w.toggle_play), ("Next track", lambda: w.media("Next"))):
         m.addAction(t).triggered.connect(lambda _, f=f: f())
     m.addSeparator(); o = m.addAction("Look up genres online"); o.setCheckable(True); o.setChecked(w.st["online"]); o.toggled.connect(w.set_online)
-    m.addAction("Quit").triggered.connect(lambda: (w.save_all(), w.ear.save(), w.ear._stop(), app.quit()))
+    m.addAction("Quit").triggered.connect(lambda: (setattr(w, "quitting", True), w.save_all(), w.ear.save(), w.ear._stop(), app.quit()))
     w.tray.setContextMenu(m)
     w.tray.activated.connect(lambda r: r == QSystemTrayIcon.ActivationReason.Trigger and (w.hide() if w.isVisible() else w.raise_up()))
-    w.tray.show()
+    w.tray.show(); app.win = w
     return app.exec()
 
 

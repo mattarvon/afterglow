@@ -1,0 +1,55 @@
+name: mac
+on:
+  push:
+    branches: [main, mac]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, chip: AppleSilicon }
+          - { os: macos-15-intel, chip: Intel }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install -r mac/requirements.txt pyinstaller sounddevice numpy mutagen
+      - name: Tests
+        env: { QT_QPA_PLATFORM: offscreen }
+        run: python tests/test_mac.py && python tests/test_afterglow.py
+      - run: mac/build.sh 0.4.${{ github.run_number }}
+      - uses: actions/upload-artifact@v4
+        with: { name: "Afterglow-${{ matrix.chip }}", path: "dist/*.dmg" }
+      - name: Virtual sound card
+        uses: LABSN/sound-ci-helpers@v1
+      - name: Allow sound capture (this test machine only)
+        run: |
+          system_profiler SPAudioDataType | head -40; sw_vers
+          for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
+            echo "== $db"; sudo sqlite3 "$db" "select service, client, client_type, auth_value from access" || true
+            cols=$(sudo sqlite3 "$db" "select group_concat(name) from pragma_table_info('access') where name<>'service'")
+            for s in kTCCServiceAudioCapture kTCCServiceMicrophone kTCCServiceScreenCapture; do
+              sudo sqlite3 "$db" "insert or ignore into access(service,$cols) select '$s',$cols from access where service in ('kTCCServiceMicrophone','kTCCServiceScreenCapture','kTCCServicePostEvent') and auth_value=2" || true
+            done
+          done
+          sudo killall tccd || true
+      - name: Real sound
+        timeout-minutes: 6
+        env: { PYTHONUNBUFFERED: "1" }
+        run: python tests/e2e_mac.py
+      - name: Rehearsal with the built app
+        if: always()
+        timeout-minutes: 9
+        env: { PYTHONUNBUFFERED: "1" }
+        run: python tests/rehearsal_mac.py
+      - if: always()
+        run: screencapture -x rehearsal/screen.png || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "rehearsal-${{ matrix.chip }}", path: "rehearsal/*.png", if-no-files-found: ignore }

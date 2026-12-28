@@ -1,5 +1,5 @@
 """Suggests an EQ for an artist by blending settings for each of their genres."""
-import json, threading, time, urllib.parse, urllib.request
+import json, sys, threading, time, urllib.parse, urllib.request
 
 import engine as E
 
@@ -71,6 +71,14 @@ def main_artist(artist):
     return artist.split(", ")[0].strip()
 
 
+def _trust():
+    """The packaged Mac app can't see the system's web certificates, so it brings its own."""
+    if sys.platform != "darwin":
+        return None
+    import certifi, ssl
+    return ssl.create_default_context(cafile=certifi.where())
+
+
 def fetch(artist):
     """Genre tags from MusicBrainz. Only the artist's name is sent. None = lookup failed."""
     q = artist.replace("\\", "").replace('"', "")
@@ -79,7 +87,7 @@ def fetch(artist):
     for wait in (0, 2, 5):
         time.sleep(wait)
         try:
-            with urllib.request.urlopen(req, timeout=10) as r:
+            with urllib.request.urlopen(req, timeout=10, context=_trust()) as r:
                 found = json.loads(r.read(2_000_000)).get("artists", [])
         except (OSError, ValueError):
             continue

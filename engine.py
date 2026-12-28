@@ -5,6 +5,9 @@ from pathlib import Path
 if sys.platform == "win32":
     STATE = Path(os.environ.get("APPDATA", Path.home())) / "Afterglow/state.json"
     CACHE_DIR = DATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Afterglow/data"
+elif sys.platform == "darwin":
+    DATA_DIR = CACHE_DIR = Path.home() / "Library/Application Support/Afterglow"
+    STATE = DATA_DIR / "state.json"
 else:
     STATE = Path.home() / ".config/afterglow/state.json"
     CACHE_DIR, DATA_DIR = Path.home() / ".cache/afterglow", Path.home() / ".local/share/afterglow"

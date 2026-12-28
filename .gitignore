@@ -4,3 +4,6 @@ build/
 dist/
 *.spec
 *.ico
+*.icns
+*.iconset/
+afterglow-tap
