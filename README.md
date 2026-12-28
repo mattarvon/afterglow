@@ -6,6 +6,8 @@ Music controls and a live EQ for Bluetooth earbuds on Linux. It controls whateve
 - 12 presets, each with a reason behind it. Default: Rock.
 - Suggests an EQ for every artist by blending settings for their genres, and applies it automatically.
 - **Keep** locks in a setting for one artist or a whole genre. **Back to auto** undoes that.
+- **Tune to each song** measures a song's balance as it plays and corrects it by up to 3 dB. Songs are remembered.
+- Explains in a sentence what each control does and why it's set that way.
 - Draggable 10-band curve, plus bass, treble and stereo width. Save your own presets.
 - Lowers the level automatically to make room for boosts, so the EQ doesn't cause clipping.
 - Warns when an app drops the earbuds to call quality, with a one-click fix.
@@ -22,6 +24,8 @@ To switch to a different pair, run `./install.sh AA:BB:CC:DD:EE:FF` (find the ad
 ## Files
 
 - `engine.py`: EQ maths, presets, artist list, PipeWire and player control
+- `listen.py`: per-song measurement and correction
+- `why.py`: the explanations
 - `suggest.py`: genre lookup and per-artist suggestions
 - `afterglow.py`: the window
 - `tests/test_afterglow.py`: run with `QT_QPA_PLATFORM=offscreen`
@@ -32,3 +36,6 @@ The EQ keeps working when the app is closed. Artist matching needs the app runni
 
 To find genres, the app sends the name of the artist you're playing to [MusicBrainz](https://musicbrainz.org), once per
 artist, and remembers the answer. Turn this off from the tray icon with **Look up genres online**.
+
+Song tuning listens only to the music going into the EQ, never the microphone. No audio is saved: just ten level
+readings per song, with its name, in `~/.local/share/afterglow/songs.json` on your computer.

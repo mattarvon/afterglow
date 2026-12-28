@@ -109,6 +109,11 @@ def preamp_db(v):
     return -(peak + 20 * math.log10(max(1.0, v["width"])))
 
 
+def with_song(v, adj):
+    """The chosen EQ plus the per-song correction."""
+    return clean({**v, "bands": [a + b for a, b in zip(v["bands"], adj)]})
+
+
 def controls(v, enabled=True):
     v = v if enabled else P()
     same, cross = (1 + v["width"]) / 2, (1 - v["width"]) / 2
@@ -196,7 +201,7 @@ def clean(v):
 def load_state():
     """name/values = what is playing now; base = what "Undo changes" returns to."""
     v = clean(PRESETS[DEFAULT])
-    st = {"name": DEFAULT, "values": v, "base": v, "enabled": True, "auto": True, "online": True,
+    st = {"name": DEFAULT, "values": v, "base": v, "enabled": True, "auto": True, "online": True, "song": True,
           "user_presets": {}, "artists": {}, "genres": {}}
     try:
         d = json.loads(STATE.read_text())
@@ -313,6 +318,8 @@ class Worker(threading.Thread):
             if mic:
                 run("pactl", "set-default-source", mic)
                 for o in js("pactl", "-f", "json", "list", "source-outputs") or []:
+                    if o["properties"].get("media.name") == "afterglow-listen":
+                        continue        # the app's own listener must never be pointed at a mic
                     run("pactl", "move-source-output", str(o["index"]), mic)
                 time.sleep(0.5)
             run("pactl", "set-card-profile", CARD, "a2dp-sink")

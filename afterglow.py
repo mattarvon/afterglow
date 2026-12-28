@@ -10,7 +10,9 @@ from PyQt6.QtWidgets import (QAbstractButton, QApplication, QCheckBox, QFrame, Q
                              QLabel, QMenu, QPushButton, QSizePolicy, QSlider, QSystemTrayIcon, QVBoxLayout, QWidget)
 
 import engine as E
+import listen as L
 import suggest as G
+import why as W
 
 BG, PANEL, LINE, TEXT, DIM = "#141517", "#1c1e21", "#2f3237", "#eceae6", "#a3a5aa"
 ACCENT = "#a9bfd6"
@@ -39,6 +41,7 @@ class Bus(QObject):
     player = pyqtSignal(object)
     audio = pyqtSignal(object)
     genres = pyqtSignal(str)
+    heard = pyqtSignal(str)
 
 
 class Poller(threading.Thread):
@@ -65,12 +68,13 @@ class Poller(threading.Thread):
 class Curve(QWidget):
     """The EQ. Drag a point, or focus it and use the arrow keys. Double-click resets a point."""
     changed = pyqtSignal()
+    pointed = pyqtSignal(object)       # band under the mouse or keyboard, or None
     L, R, T, B = 38, 14, 16, 26
     LABELS = ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"]
 
     def __init__(self):
         super().__init__()
-        self.v, self.on, self.accent = E.P(), True, QColor(ACCENT)
+        self.v, self.on, self.accent, self.extra = E.P(), True, QColor(ACCENT), None
         self.sel, self.hover, self.drag = 5, None, None
         self.setMinimumSize(440, 240)
         self.setMouseTracking(True)
@@ -113,7 +117,7 @@ class Curve(QWidget):
         i = self.near(e.position())
         if i is not None and e.button() == Qt.MouseButton.LeftButton:
             self.sel, self.drag = i, (i, e.position().y(), self.v["bands"][i])
-            self.update()
+            self.pointed.emit(i); self.update()
 
     def mouseMoveEvent(self, e):
         if self.drag:
@@ -123,6 +127,7 @@ class Curve(QWidget):
             h = self.near(e.position())
             if h != self.hover:
                 self.hover = h
+                self.pointed.emit(h if h is not None else self.sel if self.hasFocus() else None)
                 self.setCursor(Qt.CursorShape.SizeVerCursor if h is not None else Qt.CursorShape.ArrowCursor)
                 self.update()
 
@@ -131,7 +136,13 @@ class Curve(QWidget):
 
     def leaveEvent(self, _):
         self.hover = None
-        self.update()
+        self.pointed.emit(self.sel if self.hasFocus() else None); self.update()
+
+    def focusInEvent(self, e):
+        super().focusInEvent(e); self.pointed.emit(self.sel)
+
+    def focusOutEvent(self, e):
+        super().focusOutEvent(e); self.pointed.emit(None)
 
     def mouseDoubleClickEvent(self, e):
         i = self.near(e.position())
@@ -142,7 +153,7 @@ class Curve(QWidget):
         k = e.key()
         if k in (Qt.Key.Key_Left, Qt.Key.Key_Right):
             self.sel = (self.sel + (1 if k == Qt.Key.Key_Right else -1)) % 10
-            self.update()
+            self.pointed.emit(self.sel); self.update()
         elif k in (Qt.Key.Key_Up, Qt.Key.Key_Down):
             self.set_band(self.sel, self.v["bands"][self.sel] + (0.5 if k == Qt.Key.Key_Up else -0.5))
         elif k in (Qt.Key.Key_0, Qt.Key.Key_Delete):
@@ -174,6 +185,12 @@ class Curve(QWidget):
         c = QColor(col); c.setAlpha(38)
         p.fillPath(fill, c)
         p.setPen(QPen(col, 2.5)); p.drawPath(path)
+        if self.on and self.extra and any(self.extra):      # dashed: what you hear with the song's correction
+            tuned = QPainterPath()
+            for i, (hz, db) in enumerate(zip(E.GRID, E.response(E.with_song(self.v, self.extra)))):
+                q = QPointF(self.x(hz), self.y(db))
+                tuned.lineTo(q) if i else tuned.moveTo(q)
+            p.setBrush(Qt.BrushStyle.NoBrush); p.setPen(QPen(QColor(TEXT), 1.5, Qt.PenStyle.DashLine)); p.drawPath(tuned)
         pts = self.pts()
         act = self.drag[0] if self.drag else self.hover if self.hover is not None else self.sel if self.hasFocus() else None
         for i, q in enumerate(pts):
@@ -274,13 +291,22 @@ class JumpSlider(QSlider):
 class Tone(QWidget):
     """Labelled slider for one tone control."""
     moved = pyqtSignal(float)
+    pointed = pyqtSignal(bool)
+
+    def enterEvent(self, _): self.pointed.emit(True)
+    def leaveEvent(self, _): self.pointed.emit(self.sl.hasFocus())
+
+    def eventFilter(self, _, e):
+        if e.type() == e.Type.FocusIn: self.pointed.emit(True)
+        elif e.type() == e.Type.FocusOut: self.pointed.emit(False)
+        return False
 
     def __init__(self, name, lo, hi, scale, fmt, neutral, tip):
         super().__init__()
         self.scale, self.fmt, self.neutral = scale, fmt, neutral
         self.val = QLabel(); self.val.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.sl = QSlider(Qt.Orientation.Horizontal)
-        self.sl.setRange(round(lo * scale), round(hi * scale)); self.sl.setAccessibleName(name); self.setToolTip(tip)
+        self.sl.setRange(round(lo * scale), round(hi * scale)); self.sl.setAccessibleName(name); self.sl.installEventFilter(self); self.setToolTip(tip)
         g = QGridLayout(self); g.setContentsMargins(0, 0, 0, 0); g.setVerticalSpacing(4)
         g.addWidget(QLabel(name), 0, 0); g.addWidget(self.val, 0, 1); g.addWidget(self.sl, 1, 0, 1, 2)
         self.sl.valueChanged.connect(self._ch)
@@ -306,9 +332,10 @@ class Window(QWidget):
         super().__init__()
         self.st, self.p, self.audio = E.load_state(), None, None
         self.artist, self.art_url, self.node = None, None, None
+        self.song, self.adj = None, [0.0] * 10
         self.source, self.sug = "manual", None      # source: auto, artist, genre or manual
         self.pos_at, self.hold_until, self.accent = (0, time.monotonic()), 0, QColor(ACCENT)
-        self.setWindowTitle("Afterglow"); self.setObjectName("win"); self.resize(1040, 720); self.setMinimumSize(940, 680)
+        self.setWindowTitle("Afterglow"); self.setObjectName("win"); self.resize(1040, 790); self.setMinimumSize(940, 740)
         self.net = QNetworkAccessManager(self)
         self.worker = E.Worker(); self.worker.start()
         self.build(); self.style_up(); self.show_values()
@@ -316,6 +343,7 @@ class Window(QWidget):
         self.tick = QTimer(self, interval=250, timeout=self.show_pos); self.tick.start()
         self.bus = Bus(); self.bus.player.connect(self.on_player); self.bus.audio.connect(self.on_audio)
         self.bus.genres.connect(self.on_genres); self.look = G.Lookup(self.bus.genres.emit)
+        self.bus.heard.connect(self.on_heard); self.ear = L.Listener(self.bus.heard.emit); self.ear.start()
         self.poll = Poller(self.bus); self.poll.start()
 
     # ---- layout
@@ -361,16 +389,24 @@ class Window(QWidget):
         self.use = QPushButton("Use suggestion"); self.use.clicked.connect(self.use_suggestion); b.addWidget(self.use)
         self.keep = QPushButton("Keep"); self.keep.clicked.connect(self.keep_menu); b.addWidget(self.keep)
         self.forget = QPushButton("Back to auto"); self.forget.clicked.connect(self.do_forget); b.addWidget(self.forget)
-        right.addWidget(self.strip); right.addSpacing(12)
+        right.addWidget(self.strip); right.addSpacing(10)
+        row = QHBoxLayout(); row.setSpacing(12)
+        self.tune = QCheckBox("Tune to each song"); self.tune.setChecked(self.st["song"]); self.tune.toggled.connect(self.set_tune)
+        self.tune.setToolTip("Measures the song as it plays and corrects its balance by up to 3 dB")
+        self.tstat = QLabel(); self.tstat.setObjectName("dim"); row.addWidget(self.tune); row.addWidget(self.tstat, 1)
+        right.addLayout(row); right.addSpacing(12)
         self.chips = QGridLayout(); self.chips.setSpacing(6); right.addLayout(self.chips); self.fill_chips(); right.addSpacing(14)
-        self.curve = Curve(); self.curve.changed.connect(self.edited); right.addWidget(self.curve, 1); right.addSpacing(12)
+        self.curve = Curve(); self.curve.changed.connect(self.edited); right.addWidget(self.curve, 1); right.addSpacing(8)
+        self.lever = None; self.curve.pointed.connect(self.point)
+        self.why = QLabel(); self.why.setWordWrap(True); self.why.setMinimumHeight(40); self.why.setAlignment(Qt.AlignmentFlag.AlignTop)
+        right.addWidget(self.why); right.addSpacing(8)
         db = lambda v: f"{v:+.1f} dB".replace("-", "\u2212") if abs(v) > 0.01 else "0 dB"
         self.bass = Tone("Bass", -12, 12, 2, db, 0, "Low end below about 100 Hz")
         self.treble = Tone("Treble", -12, 12, 2, db, 0, "Air and cymbals above about 7 kHz")
         self.width_ = Tone("Stereo width", 0.5, 1.5, 20, lambda v: f"{v * 100:.0f}%", 1.0, "100% is the original mix")
         row = QHBoxLayout(); row.setSpacing(26)
         for k, w in (("bass", self.bass), ("treble", self.treble), ("width", self.width_)):
-            w.moved.connect(lambda x, k=k: self.tone(k, x)); row.addWidget(w)
+            w.moved.connect(lambda x, k=k: self.tone(k, x)); w.pointed.connect(lambda on, k=k: self.point(k if on else None)); row.addWidget(w)
         right.addLayout(row); right.addSpacing(18)
         row = QHBoxLayout(); row.setSpacing(8)
         self.save = QPushButton("Save as preset\u2026"); self.save.clicked.connect(self.do_save)
@@ -440,7 +476,9 @@ class Window(QWidget):
         self.about.setText(E.ABOUT.get(n, "Your preset.") if exact else "A blend made for this artist." if self.source == "auto" else "Your saved sound.")
         for k, b in self.chip.items(): b.setChecked(k == n and bool(exact))
         self.bass.put(v["bass"]); self.treble.put(v["treble"]); self.width_.put(v["width"])
+        self.curve.extra = self.adj if self.tuning() else None
         self.curve.load(v, self.st["enabled"]); self.reset.setVisible(d)
+        self.show_tune(); self.show_why()
         self.show_strip()
 
     def show_strip(self):
@@ -459,7 +497,58 @@ class Window(QWidget):
         self.forget.setVisible(kept)
 
     def apply(self):
-        self.worker.eq(E.controls(self.st["values"], self.st["enabled"])); self.show_values(); self.saver.start()
+        self.send(); self.show_values(); self.saver.start()
+
+    def point(self, lever):
+        self.lever = lever; self.show_why()
+
+    def show_why(self):
+        v, adj = self.st["values"], self.adj if self.tuning() else None
+        k = self.lever if self.lever is not None else W.biggest(v, adj)
+        if not self.st["enabled"]: self.why.setText("The EQ is off, so you're hearing the original sound."); return
+        if k is None: self.why.setText("Nothing is changed. Point at the curve or a slider to see what it does."); return
+        name, t = W.explain(k, v, adj)
+        self.why.setText(f"<b>{'Biggest change, ' + (name if name[0].isdigit() else name.lower()) if self.lever is None else name}:</b> {html.escape(t)}")
+
+    # ---- per-song tuning
+    def tuning(self):
+        return self.st["song"] and self.st["enabled"] and self.st["name"] != "Flat" and bool(self.song)
+
+    def send(self):
+        v = self.st["values"]
+        self.worker.eq(E.controls(E.with_song(v, self.adj) if self.tuning() else v, self.st["enabled"]))
+
+    def set_tune(self, on):
+        self.st["song"] = on; self.aim(); self.apply()
+
+    def aim(self):
+        """Point the listener at the current song, only while it is really playing through the EQ."""
+        p, a = self.p, self.audio
+        song = L.song_key(p["artist"], p["title"]) if p and p["title"] else None
+        if song != self.song:
+            self.song = song; self.adj = self.ear.adjust(song) if song else [0.0] * 10
+            self.send(); self.show_values()
+        ok = self.tuning() and p["playing"] and a and a["node_id"] and a["on_buds"] and not (a["profile"] or "").startswith("headset")
+        self.ear.set(song if ok else None, a["node_id"] if a else None)
+
+    def on_heard(self, key):
+        if key != self.song: return
+        adj = self.ear.adjust(key)
+        if adj != self.adj:
+            self.adj = adj; self.send(); self.show_values()
+        else: self.show_tune()
+
+    def show_tune(self):
+        if not self.st["song"] or not self.song: t = ""
+        elif self.st["name"] == "Flat": t = "Off while Flat is selected"
+        elif not self.st["enabled"]: t = "Off while the EQ is off"
+        else:
+            secs = self.ear.songs.get(self.song, {}).get("secs", 0)
+            big = sorted((i for i in range(10) if self.adj[i]), key=lambda i: -abs(self.adj[i]))[:3]
+            t = ", ".join(f"{self.adj[i]:+g} dB at {Curve.LABELS[i].replace('k', ' k')}{'' if 'k' in Curve.LABELS[i] else ' '}Hz" for i in sorted(big)).replace("-", "\u2212")
+            if secs < L.FULL: t = f"Listening, {round(100 * secs / L.FULL)}%" + (f": {t}" if t else "")
+            elif not t: t = "This song is already well balanced"
+        self.tstat.setText(t)
 
     def load(self, name, values, source):
         self.source = source
@@ -560,6 +649,7 @@ class Window(QWidget):
             self.artist = a; self.refresh_suggestion()
             if self.st["auto"] and a: self.auto_apply()
             else: self.source = "manual"; self.show_values()
+        self.aim()
 
     def load_art(self, url):
         if url == self.art_url: return
@@ -610,7 +700,8 @@ class Window(QWidget):
         self.audio = a
         if a["node_id"] != self.node:
             self.node = self.worker.node_id = a["node_id"]
-            if self.node: self.worker.eq(E.controls(self.st["values"], self.st["enabled"]))
+            if self.node: self.send()
+        self.aim()
         if a["volume"] is not None and not self.vol.isSliderDown() and time.monotonic() > getattr(self, "vol_hold", 0):
             self.vol.blockSignals(True); self.vol.setValue(min(100, a["volume"])); self.vol.blockSignals(False)
             self.volt.setText(f"{a['volume']}%")
@@ -654,15 +745,15 @@ def main():
     w = Window(); w.show()
     if shot:
         def grab():
-            w.grab().save(shot); app.quit()
-        QTimer.singleShot(3500, grab); return app.exec()
+            w.grab().save(shot); w.ear._stop(); app.quit()
+        QTimer.singleShot(int(float(sys.argv[-1]) * 1000) if sys.argv[-1].isdigit() else 3500, grab); return app.exec()
     srv.newConnection.connect(lambda: (srv.nextPendingConnection().deleteLater(), w.raise_up()))
     app.setQuitOnLastWindowClosed(False)
     w.tray = QSystemTrayIcon(icon, w); w.tray.setToolTip("Afterglow"); m = QMenu()
     for t, f in (("Show Afterglow", w.raise_up), ("Play or pause", w.toggle_play), ("Next track", lambda: w.media("Next"))):
         m.addAction(t).triggered.connect(lambda _, f=f: f())
     m.addSeparator(); o = m.addAction("Look up genres online"); o.setCheckable(True); o.setChecked(w.st["online"]); o.toggled.connect(w.set_online)
-    m.addAction("Quit").triggered.connect(lambda: (E.save_state(w.st), app.quit()))
+    m.addAction("Quit").triggered.connect(lambda: (E.save_state(w.st), w.ear.save(), w.ear._stop(), app.quit()))
     w.tray.setContextMenu(m)
     w.tray.activated.connect(lambda r: r == QSystemTrayIcon.ActivationReason.Trigger and (w.hide() if w.isVisible() else w.raise_up()))
     w.tray.show()

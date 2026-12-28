@@ -2,15 +2,16 @@
 import json, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import engine as E, suggest as G
+import engine as E, listen as L, suggest as G, why as W
 tmp = Path(tempfile.mkdtemp())
-E.STATE, E.CONF, G.CACHE = tmp / "state.json", tmp / "eq.conf", tmp / "genres.json"
+E.STATE, E.CONF, G.CACHE, L.SONGS = tmp / "state.json", tmp / "eq.conf", tmp / "genres.json", tmp / "songs.json"
 E.DEVICE = tmp / "device"
 E.read_player = lambda: None
 E.run = lambda *a, **k: ""
 assert not E.find_device()
 E.DEVICE.write_text("00:11:22:33:44:55\n"); assert E.find_device() and E.SINK == "bluez_output.00_11_22_33_44_55.1"
 G.Lookup.want = lambda *a: None
+L.Listener.start = lambda self: None
 import afterglow as A
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
@@ -25,6 +26,19 @@ for tag, g in (("dream pop", "Shoegaze"), ("doom metal", "Doom"), ("post-punk", 
 assert G.suggest("Nobody", None)["name"] == "Rock" and G.suggest("Nobody", [])["genre"] is None
 mix = G.suggest("Nobody", [["darkwave", 5], ["shoegaze", 5]])
 assert mix["name"] == "Darkwave + Shoegaze" and mix["values"]["width"] in (1.15, 1.2)
+
+# per-song analysis: a tone lands in its own band; corrections are gentle, limited and point the right way
+import math
+for i, f in enumerate(E.FREQS):
+    pw = L.band_power([int(8000 * math.sin(2 * math.pi * f * n / L.RATE)) for n in range(L.N)])
+    assert max(range(10), key=lambda b: pw[b]) == i, f
+ref = L.reference({}); boomy = list(ref); boomy[3] += 8; huge = [r + 30 * (-1) ** (i // 3) for i, r in enumerate(ref)]
+assert L.correction(ref, ref, 60) == [0.0] * 10
+c = L.correction(boomy, ref, 60); assert min(c) == c[3] == -2.0 and L.correction(boomy, ref, 5) == [0.0] * 10
+assert max(map(abs, L.correction(huge, ref, 60))) <= L.LIMIT
+
+assert len(W.BANDS) == 10 and W.biggest(E.PRESETS["Flat"]) is None and W.biggest(E.PRESETS["Rock"]) == "bass"
+assert "clears mud" in W.explain(3, E.PRESETS["Rock"])[1] and "heavy" in W.explain(3, E.PRESETS["Rock"], [0, 0, 0, -1] + [0] * 6)[1]
 
 app = QApplication([])
 w = A.Window(); w.show()
@@ -49,6 +63,13 @@ w.pick("Metal"); w.do_keep("artists"); play("Other"); play("Sleep"); assert w.st
 w.do_forget(); w.do_forget(); assert w.st["name"] == "Doom" and not w.st["genres"]
 # auto off leaves the sound alone
 w.auto.setChecked(False); w.pick("Flat"); play("Drab Majesty"); assert w.st["name"] == "Flat" and w.use.isVisible(); w.auto.setChecked(True)
+# song tuning sits on top of the EQ without changing the saved setting
+w.pick("Metal"); w.ear.songs[L.song_key("Sleep", "t")] = {"levels": boomy, "secs": 60, "at": 1}; play("Sleep")
+assert w.adj[3] == -2.0 and w.st["values"] == w.st["base"] and w.tuning() and "250" in w.tstat.text()
+w.pick("Flat"); assert not w.tuning(); w.pick("Metal"); w.tune.setChecked(False); assert not w.tuning(); w.tune.setChecked(True)
+# the reason follows whatever you point at
+w.pick("Rock"); w.point(None); assert "Biggest change, bass" in w.why.text()
+w.curve.pointed.emit(3); assert "250 Hz" in w.why.text(); w.width_.pointed.emit(True); assert "Stereo width" in w.why.text(); w.point(None)
 # editing
 w.pick("Metal"); w.curve.sel = 0; QTest.keyClick(w.curve, Qt.Key.Key_Up); assert w.dirty() and E.PRESETS["Metal"]["bands"][0] == 0
 w.reset.click(); assert not w.dirty()
