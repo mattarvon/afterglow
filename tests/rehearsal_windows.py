@@ -1,5 +1,5 @@
 """The installed app on a real Windows desktop, with a browser playing a song."""
-import json, math, os, random, struct, subprocess, sys, time, wave
+import atexit, json, math, os, random, struct, subprocess, sys, time, wave
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import sound_windows as S
@@ -16,7 +16,10 @@ navigator.mediaSession.metadata=new MediaMetadata({{title:'Dragonaut \u00e9',art
 for (const [k,f] of Object.entries({{play:()=>a.play(),pause:()=>a.pause(),seekto:e=>a.currentTime=e.seekTime,nexttrack:()=>document.title='next'}})) navigator.mediaSession.setActionHandler(k,f);
 </script>""", encoding="utf-8")
 edge = next(p for p in (Path(os.environ["ProgramFiles(x86)"]) / "Microsoft/Edge/Application/msedge.exe", Path(os.environ["ProgramFiles"]) / "Microsoft/Edge/Application/msedge.exe") if p.exists())
-subprocess.Popen([str(edge), "--no-first-run", "--autoplay-policy=no-user-gesture-required", f"--user-data-dir={here / 'prof'}", (here / "p.html").as_uri()])
+atexit.register(lambda: subprocess.run(["taskkill", "/F", "/T", "/IM", "msedge.exe"], capture_output=True))
+subprocess.Popen([str(edge), "--no-first-run", "--autoplay-policy=no-user-gesture-required", f"--user-data-dir={here / 'prof'}", (here / "p.html").as_uri()],
+                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+print("browser started")
 p = None
 for _ in range(40):
     time.sleep(1); p = S.read_player()
