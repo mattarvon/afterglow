@@ -30,7 +30,7 @@ this, untick **Update automatically** in the tray icon's menu.
 
 ## Install on a Mac
 
-Needs macOS 14.2 or later. Works with the **Spotify** and **Apple Music** apps. Players in a browser get the EQ, but not
+This is a test version: it has only run on test machines so far. Needs macOS 14.2 or later. Works with the **Spotify** and **Apple Music** apps. Players in a browser get the EQ, but not
 the song info, controls or per-artist settings.
 
 1. Check your chip under Apple menu > About This Mac, then download `Afterglow-AppleSilicon.dmg` (M1 or newer) or
