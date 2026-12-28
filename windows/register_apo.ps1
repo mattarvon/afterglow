@@ -4,7 +4,31 @@ $pre = "{EACD2258-FCAC-4FF4-B36D-419E924A6D79}"; $post = "{EC1CC9CE-FAED-4822-82
 $fx = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d}"; $modes = "{d3993a3f-99c2-4402-b5ec-a92a0367664b}"
 $default = [string[]]@("{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}")
 $render = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render"
+# Windows locks these keys, so take ownership first, as Equalizer APO does
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class Priv {
+  [DllImport("advapi32.dll", SetLastError=true)] static extern bool OpenProcessToken(IntPtr h, uint a, out IntPtr t);
+  [DllImport("advapi32.dll", SetLastError=true)] static extern bool LookupPrivilegeValue(string s, string n, out long l);
+  [DllImport("advapi32.dll", SetLastError=true)] static extern bool AdjustTokenPrivileges(IntPtr t, bool d, ref TP n, int l, IntPtr p, IntPtr r);
+  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+  [StructLayout(LayoutKind.Sequential, Pack=1)] struct TP { public int Count; public long Luid; public int Attr; }
+  public static void On(string n) { IntPtr t; OpenProcessToken(GetCurrentProcess(), 0x28, out t); var p = new TP { Count = 1, Attr = 2 };
+    LookupPrivilegeValue(null, n, out p.Luid); AdjustTokenPrivileges(t, false, ref p, 0, IntPtr.Zero, IntPtr.Zero); }
+}
+"@
+[Priv]::On("SeTakeOwnershipPrivilege"); [Priv]::On("SeRestorePrivilege"); [Priv]::On("SeBackupPrivilege")
+$admins = New-Object System.Security.Principal.SecurityIdentifier "S-1-5-32-544"; $system = New-Object System.Security.Principal.SecurityIdentifier "S-1-5-18"
+function Unlock($path) {
+  $hk = [Microsoft.Win32.Registry]::LocalMachine
+  $k = $hk.OpenSubKey($path, "ReadWriteSubTree", "TakeOwnership"); if (-not $k) { return }
+  $acl = $k.GetAccessControl("None"); $acl.SetOwner($admins); $k.SetAccessControl($acl); $k.Close()
+  $k = $hk.OpenSubKey($path, "ReadWriteSubTree", "ChangePermissions"); $acl = $k.GetAccessControl()
+  foreach ($who in $admins, $system) { $acl.SetAccessRule((New-Object System.Security.AccessControl.RegistryAccessRule $who, "FullControl", "ContainerInherit", "None", "Allow")) }
+  $k.SetAccessControl($acl); $k.Close()
+}
 foreach ($d in Get-ChildItem $render) {
+  $rel = "SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\$($d.PSChildName)"; Unlock $rel; Unlock "$rel\FxProperties"
   $g = $d.PSChildName; $k = "$render\$g\FxProperties"
   if (-not (Test-Path $k)) { New-Item $k -Force | Out-Null }
   $c = "HKLM:\SOFTWARE\EqualizerAPO\Child APOs\$g"; New-Item $c -Force | Out-Null
