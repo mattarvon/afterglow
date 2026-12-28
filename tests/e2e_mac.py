@@ -1,5 +1,5 @@
 """Real sound on a real Mac: plays tones to a virtual sound card (BlackHole) and records what comes out the far end."""
-import array, math, os, subprocess, sys, threading, time, wave
+import array, atexit, math, os, subprocess, sys, threading, time, wave
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import sounddevice as sd
@@ -21,7 +21,11 @@ def cable():
     return [float(v) for v in x[-RATE:, 0]]
 
 
-def show(name, x): r = [round(level(x, f), 1) for f in TONES]; print(f"{name:12}", r, flush=True); return r
+def show(name, rec):
+    """Middle of three recordings: these shared machines sometimes stutter, which lowers one of them. All three are printed."""
+    runs = [[level(x, f) for f in TONES] for x in (rec, cable(), cable())]
+    r = [round(sorted(t)[1], 1) for t in zip(*runs)]; off = max(max(t) - min(t) for t in zip(*runs))
+    print(f"{name:12}", r, f"recordings differ by up to {off:.1f} dB", flush=True); return r
 
 
 def until(what, ok, secs=20):
@@ -35,7 +39,7 @@ def until(what, ok, secs=20):
 print(sd.query_devices(), "default out:", sd.query_devices(kind="output")["name"])
 assert S.setup() is None
 until("helper", lambda: S.tap.status()); time.sleep(1); print(S.read_audio()); assert S.tap.info["state"] == "idle", "should rest while nothing plays"
-song = subprocess.Popen(["afplay", "tones.wav"]); S.persist(E.PRESETS["Flat"], True)
+song = subprocess.Popen(["afplay", "tones.wav"]); atexit.register(song.kill); S.persist(E.PRESETS["Flat"], True)
 until("the EQ to go live", lambda: S.read_audio()["active"]); time.sleep(1); flat = show("flat", cable())
 v = E.PRESETS["Darkwave"]; S.persist(v, True); time.sleep(1); eq = show("eq", cable())
 bad = []

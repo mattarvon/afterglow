@@ -1,6 +1,6 @@
 # Afterglow
 
-Music controls and a live EQ for Linux and Windows. It controls whatever is already playing (Spotify, YouTube and
+Music controls and a live EQ for Linux, Windows and Mac. It controls whatever is already playing (Spotify, YouTube and
 most players) and shapes the sound on its way to your ears.
 
 - 12 presets, each with a reason behind it. Default: Rock.
@@ -28,6 +28,21 @@ From version 0.4 the app keeps itself up to date: it downloads new versions in t
 GitHub's record of it, and installs when you click **Update** or next open the app. Your settings are kept. To stop
 this, untick **Update automatically** in the tray icon's menu.
 
+## Install on a Mac
+
+Needs macOS 14.2 or later. Works with the **Spotify** and **Apple Music** apps. Players in a browser get the EQ, but not
+the song info, controls or per-artist settings.
+
+1. Check your chip under Apple menu > About This Mac, then download `Afterglow-AppleSilicon.dmg` (M1 or newer) or
+   `Afterglow-Intel.dmg` from this repo's **Releases** page. Open it and drag Afterglow to Applications.
+2. Open Afterglow. macOS will block it, because it isn't signed with a paid Apple developer account. Go to
+   System Settings > Privacy & Security, scroll down and choose **Open Anyway**.
+3. Play some music and allow both requests: hearing the system's sound (for the EQ) and controlling your music app.
+
+If you miss a request, the app shows a button that opens the right settings page. On a Mac the EQ stops when you quit
+the app; closing the window keeps it running in the menu bar. After installing a new version, macOS may ask again.
+If something's wrong, look at `~/Library/Application Support/Afterglow/log.txt`.
+
 ## Install on Linux
 
 Needs PipeWire with WirePlumber 0.5+, `pipewire-pulse`, PyQt6, and `plasma-browser-integration` for artist and artwork from browsers.
@@ -48,8 +63,9 @@ To switch to a different pair, run `./install.sh AA:BB:CC:DD:EE:FF` (find the ad
 ## Files
 
 - `engine.py`: EQ maths, presets, artist list, saved settings
-- `sound_linux.py`, `sound_windows.py`: the EQ, player and volume on each system
-- `windows/`, `.github/`: the Windows installer and its tests, which play real sound through a virtual sound card
+- `sound_linux.py`, `sound_windows.py`, `sound_mac.py`: the EQ, player and volume on each system
+- `mac/tap.mm`: the Mac EQ itself; `mac/build.sh` builds the app
+- `windows/`, `.github/`: the Windows installer, and tests that play real sound through a virtual sound card
 - `listen.py`: per-song measurement and correction
 - `why.py`: the explanations
 - `update.py`: finds and installs new versions
@@ -57,7 +73,7 @@ To switch to a different pair, run `./install.sh AA:BB:CC:DD:EE:FF` (find the ad
 - `afterglow.py`: the window
 - `tests/`: `test_afterglow.py` and `test_linux.py` run anywhere on Linux with `QT_QPA_PLATFORM=offscreen`
 
-The EQ keeps working when the app is closed. Artist matching needs the app running (it stays in the tray).
+On Linux and Windows the EQ keeps working when the app is closed. Artist matching needs the app running (it stays in the tray).
 
 ## Privacy
 
