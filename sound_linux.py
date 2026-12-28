@@ -7,12 +7,11 @@ from engine import BASS_HZ, BAND_Q, FREQS, SHELF_Q, TREBLE_HZ, atomic_write, con
 
 NODE = "effect_input.earbuds_bass"
 CONF = Path.home() / ".config/pipewire/filter-chain.conf.d/50-earbuds-bass.conf"
-DEVICE = Path.home() / ".config/afterglow/device"      # which earbuds to use, e.g. 00_11_22_33_44_55
-EARBUDS = SINK = CARD = None
 ADAPTER = next((p.name for p in sorted(Path("/sys/class/bluetooth").glob("hci*")) if ":" not in p.name), "hci0")
 
 
 def render_conf(v, enabled=True):
+    """A "smart" filter with no fixed target: WirePlumber puts it in front of whichever output is the default."""
     c = controls(v, enabled)
     nodes, links = [], []
 
@@ -56,7 +55,6 @@ context.modules = [
         media.class = Audio/Sink
         filter.smart = true
         filter.smart.name = "earbuds-bass"
-        filter.smart.target = {{ node.name = "{SINK}" }}
       }}
       playback.props = {{
         node.name    = "effect_output.earbuds_bass"
@@ -83,39 +81,19 @@ def js(*cmd):
         return None
 
 
-def use_device(addr):
-    global EARBUDS, SINK, CARD
-    addr = addr.strip().upper().replace(":", "_")
-    if not re.fullmatch(r"([0-9A-F]{2}_){5}[0-9A-F]{2}", addr):
-        raise ValueError(f"not a Bluetooth address: {addr!r}")
-    EARBUDS, SINK, CARD = addr, f"bluez_output.{addr}.1", f"bluez_card.{addr}"
-
-
-def find_device():
-    """Use the saved earbuds, or the Bluetooth audio device connected right now (and remember it)."""
-    try:
-        use_device(DEVICE.read_text())
-        return True
-    except (OSError, ValueError):
-        pass
-    for c in js("pactl", "-f", "json", "list", "cards") or []:
-        if c["name"].startswith("bluez_card."):
-            use_device(c["name"].removeprefix("bluez_card."))
-            atomic_write(DEVICE, EARBUDS + "\n")
-            return True
-    return False
-
-
 def setup():
-    """Returns a message if the app can't start."""
-    if not find_device():
-        return "Connect your Bluetooth earbuds, then run install.sh and open Afterglow again."
+    """Returns a message if the app can't start. Moves older setups, tied to one pair of earbuds, to every output."""
+    try:
+        if "filter.smart.target" in CONF.read_text():
+            st = E.load_state(); persist(st["values"], st["enabled"])
+            run("systemctl", "--user", "restart", "filter-chain", timeout=15)
+    except OSError:
+        pass            # not installed yet: the app offers to start the EQ
 
 
 def persist(values, enabled):
     """Used by PipeWire at login, before the app is open."""
-    if EARBUDS:
-        atomic_write(CONF, render_conf(values, enabled))
+    atomic_write(CONF, render_conf(values, enabled))
 
 
 class Worker(threading.Thread):
@@ -172,7 +150,9 @@ class Worker(threading.Thread):
                         continue        # the app's own listener must never be pointed at a mic
                     run("pactl", "move-source-output", str(o["index"]), mic)
                 time.sleep(0.5)
-            run("pactl", "set-card-profile", CARD, "a2dp-sink")
+            sink = run("pactl", "get-default-sink").strip()
+            if sink.startswith("bluez_output."):
+                run("pactl", "set-card-profile", "bluez_card." + address(sink), "a2dp-sink")
         self.q.put(go)
 
 
@@ -210,26 +190,43 @@ def read_player():
     return found[0] if found else None
 
 
+def address(sink):
+    """bluez_output.00_11_22_33_44_55.1 -> 00_11_22_33_44_55 (some versions write it with colons)"""
+    m = re.search(r"([0-9A-F]{2}[:_]){5}[0-9A-F]{2}", sink)
+    return m[0].replace(":", "_") if m else ""
+
+
+def label(s):
+    """What people call this output: the headphones' own name, or the port for built-in sound."""
+    if s["name"].startswith("bluez_output."):
+        return s["description"]
+    port = next((p["description"] for p in s.get("ports") or [] if p["name"] == s.get("active_port")), "")
+    built_in = s["name"].startswith("alsa_output.pci")
+    return {"Speaker": "Built-in speakers", "Speakers": "Built-in speakers"}.get(port, port) if built_in and port else s["description"]
+
+
 def read_audio():
     sinks = js("pactl", "-f", "json", "list", "sinks") or []
     default = run("pactl", "get-default-sink").strip()
-    out = {"eq": None, "volume": None, "active": bool(SINK) and default == SINK, "call": False, "problem": "", "fix": "",
+    out = {"eq": None, "volume": None, "active": False, "call": False, "problem": "", "fix": "", "status": "No sound output found",
            "hears_eq": False}       # the listener taps the music before the EQ
     for s in sinks:
         if s["name"] == NODE:
             out["eq"] = s["properties"].get("object.id")
-        if s["name"] == default:
+        elif s["name"] == default:
             out["volume"] = max(int(c["value_percent"].rstrip("%")) for c in s["volume"].values())
-    profile = next((c["active_profile"] for c in js("pactl", "-f", "json", "list", "cards") or [] if c["name"] == CARD), None)
-    b = EARBUDS and js("busctl", "--json=short", "get-property", "org.bluez", f"/org/bluez/{ADAPTER}/dev_{EARBUDS}", "org.bluez.Battery1", "Percentage")
-    bat = f", battery {b['data']}%" if b else ""
-    out["status"] = ("Earbuds not connected" if not profile else f"Earbuds connected{bat}" if out["active"]
-                     else "Sound is going to another output, EQ not used")
-    out["call"] = (profile or "").startswith("headset")
+            out["active"], out["status"] = True, label(s)
+    if default.startswith("bluez_output."):
+        a = address(default)
+        b = js("busctl", "--json=short", "get-property", "org.bluez", f"/org/bluez/{ADAPTER}/dev_{a}", "org.bluez.Battery1", "Percentage")
+        out["status"] += f", battery {b['data']}%" if b else ""
+        profile = next((c["active_profile"] for c in js("pactl", "-f", "json", "list", "cards") or [] if address(c["name"]) == a), "")
+        out["call"] = (profile or "").startswith("headset")
+    out["active"] = out["active"] and bool(out["eq"])
     if not out["eq"]:
         out["problem"], out["fix"] = "The EQ service isn't running, so changes won't be heard.", "Start EQ"
     elif out["call"]:
-        out["problem"], out["fix"] = "An app is using the earbuds' mic, so everything plays in call quality.", "Use laptop mic"
+        out["problem"], out["fix"] = "An app is using the headset's mic, so everything plays in call quality.", "Use built-in mic"
     return out
 
 

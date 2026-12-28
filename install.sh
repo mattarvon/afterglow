@@ -1,6 +1,6 @@
 #!/bin/sh
 # Adds Afterglow to the app launcher and starts its EQ at login.
-# Usage: ./install.sh [bluetooth-address]   (default: the earbuds connected right now)
+# Usage: ./install.sh
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 
@@ -21,9 +21,7 @@ case "$wp" in 0.[0-4]) echo "WirePlumber 0.5 or newer is needed (found $wp)."; e
 busctl --user list --no-legend 2>/dev/null | grep -q plasma-browser-integration ||
   echo "Note: for artist names and artwork from Spotify in a browser, install the Plasma Integration browser extension and keep the browser open."
 
-[ -z "$1" ] || (cd "$here" && python3 -c 'import sound_linux as s, sys; s.use_device(sys.argv[1]); s.atomic_write(s.DEVICE, s.EARBUDS + "\n")' "$1")
-(cd "$here" && python3 -c 'import engine as e, sound_linux as s, sys
-if not s.find_device(): sys.exit("Connect your Bluetooth earbuds first, then run this again.")
+(cd "$here" && python3 -c 'import engine as e, sound_linux as s
 st = e.load_state(); e.save_state(st); s.persist(st["values"], st["enabled"])')
 
 apps="$HOME/.local/share/applications"
@@ -32,7 +30,7 @@ cat > "$apps/afterglow.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Afterglow
-Comment=Music controls and earbud EQ
+Comment=Music controls and EQ
 Exec=python3 "$here/afterglow.py"
 Icon=$here/afterglow.svg
 Categories=AudioVideo;Audio;

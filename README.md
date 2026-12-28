@@ -11,7 +11,7 @@ most players) and shapes the sound on its way to your ears.
 - Draggable 10-band curve, plus bass, treble and stereo width. Save your own presets.
 - Live spectrum behind the curve shows the music as you hear it, EQ included. Turn it off from the tray icon.
 - Lowers the level automatically to make room for boosts, so the EQ doesn't cause clipping.
-- Warns when an app drops the earbuds to call quality, with a one-click fix.
+- Warns when an app drops a Bluetooth headset to call quality, with a one-click fix.
 
 ## Install on Windows
 
@@ -57,8 +57,7 @@ To bring your presets, kept settings and measured songs from another computer, c
 and `~/.local/share/afterglow/songs.json` across while the app is closed. On Windows they go in
 `%APPDATA%\Afterglow\state.json` and `%LOCALAPPDATA%\Afterglow\data\songs.json`.
 
-Connect your earbuds first: the installer uses whichever Bluetooth audio device is connected and remembers it.
-To switch to a different pair, run `./install.sh AA:BB:CC:DD:EE:FF` (find the address with `bluetoothctl devices`).
+The EQ follows whichever output is your default: earbuds, speakers, headphone jack or a USB DAC.
 
 ## Files
 
