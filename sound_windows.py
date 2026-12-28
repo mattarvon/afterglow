@@ -14,6 +14,16 @@ GET_APO = "https://sourceforge.net/projects/equalizerapo/"
 _local, _file = threading.local(), threading.Lock()
 
 
+def _load():
+    # comtypes picks a threading mode for whichever thread imports it first. Its default waits for window messages,
+    # so on a background thread Windows' answers would never arrive. Import it once, here, in the free-threaded mode.
+    sys.coinit_flags = 0
+    import comtypes, pycaw.pycaw  # noqa: F401
+
+
+_t = threading.Thread(target=_load); _t.start(); _t.join()
+
+
 def com():
     """Every thread that talks to Windows audio or media must say so first."""
     if not getattr(_local, "ready", False):
@@ -136,7 +146,6 @@ def other_eq():
 
 
 def setup():
-    com()
     try:
         hook()
     except OSError as e:
@@ -250,7 +259,7 @@ async def _read():
 def read_player():
     com()
     try:
-        return asyncio.run(_read())
+        return asyncio.run(asyncio.wait_for(_read(), 5))
     except Exception as e:
         print("can't read the player:", e)
         return None
@@ -298,7 +307,7 @@ class Worker(threading.Thread):
             persist(*job)
 
     def media(self, player, action, us=None):
-        self.q.put(lambda: asyncio.run(_control(player["name"], action, us)))
+        self.q.put(lambda: asyncio.run(asyncio.wait_for(_control(player["name"], action, us), 5)))
 
     def volume(self, n):
         self.q.put(lambda: speakers().EndpointVolume.SetMasterVolumeLevelScalar(n / 100, None))

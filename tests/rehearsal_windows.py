@@ -21,8 +21,9 @@ subprocess.Popen([str(edge), "--no-first-run", "--autoplay-policy=no-user-gestur
                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 print("browser started")
 p = None
-for _ in range(40):
+for n in range(40):
     time.sleep(1); p = S.read_player()
+    if n % 10 == 0: print("waiting, player:", p)
     if p and p["playing"] and p["art"]: break
 print("player:", p); assert p and p["title"] == "Dragonaut \u00e9" and p["artist"] == "Sleep" and p["playing"] and p["length"] > 9e7
 wk = S.Worker(); wk.start()
