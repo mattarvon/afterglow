@@ -21,6 +21,11 @@ case "$wp" in 0.[0-4]) echo "WirePlumber 0.5 or newer is needed (found $wp)."; e
 busctl --user list --no-legend 2>/dev/null | grep -q plasma-browser-integration ||
   echo "Note: for artist names and artwork from Spotify in a browser, install the Plasma Integration browser extension and keep the browser open."
 
+[ -z "$1" ] || (cd "$here" && python3 -c 'import engine as e, sys; e.use_device(sys.argv[1]); e.atomic_write(e.DEVICE, e.EARBUDS + "\n")' "$1")
+(cd "$here" && python3 -c 'import engine as e, sys
+if not e.find_device(): sys.exit("Connect your Bluetooth earbuds first, then run this again.")
+e.save_state(e.load_state())')
+
 apps="$HOME/.local/share/applications"
 mkdir -p "$apps"
 cat > "$apps/afterglow.desktop" <<EOF
@@ -33,10 +38,7 @@ Icon=$here/afterglow.svg
 Categories=AudioVideo;Audio;
 StartupWMClass=afterglow
 EOF
-[ -z "$1" ] || (cd "$here" && python3 -c 'import engine as e, sys; e.use_device(sys.argv[1]); e.atomic_write(e.DEVICE, e.EARBUDS + "\n")' "$1")
-(cd "$here" && python3 -c 'import engine as e, sys
-if not e.find_device(): sys.exit("Connect your Bluetooth earbuds first, then run this again.")
-e.save_state(e.load_state())')
+
 systemctl --user enable filter-chain
 systemctl --user restart filter-chain
 echo "Installed. Open Afterglow from the app launcher."
