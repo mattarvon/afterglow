@@ -21,10 +21,10 @@ case "$wp" in 0.[0-4]) echo "WirePlumber 0.5 or newer is needed (found $wp)."; e
 busctl --user list --no-legend 2>/dev/null | grep -q plasma-browser-integration ||
   echo "Note: for artist names and artwork from Spotify in a browser, install the Plasma Integration browser extension and keep the browser open."
 
-[ -z "$1" ] || (cd "$here" && python3 -c 'import engine as e, sys; e.use_device(sys.argv[1]); e.atomic_write(e.DEVICE, e.EARBUDS + "\n")' "$1")
-(cd "$here" && python3 -c 'import engine as e, sys
-if not e.find_device(): sys.exit("Connect your Bluetooth earbuds first, then run this again.")
-e.save_state(e.load_state())')
+[ -z "$1" ] || (cd "$here" && python3 -c 'import sound_linux as s, sys; s.use_device(sys.argv[1]); s.atomic_write(s.DEVICE, s.EARBUDS + "\n")' "$1")
+(cd "$here" && python3 -c 'import engine as e, sound_linux as s, sys
+if not s.find_device(): sys.exit("Connect your Bluetooth earbuds first, then run this again.")
+st = e.load_state(); e.save_state(st); s.persist(st["values"], st["enabled"])')
 
 apps="$HOME/.local/share/applications"
 mkdir -p "$apps"

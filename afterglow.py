@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (QAbstractButton, QApplication, QCheckBox, QFrame, Q
 
 import engine as E
 import listen as L
+import sound as S
 import suggest as G
 import why as W
 
@@ -53,9 +54,9 @@ class Poller(threading.Thread):
         n = 0
         while True:
             try:
-                self.bus.player.emit(E.read_player())
+                self.bus.player.emit(S.read_player())
                 if n % 3 == 0 or self.kick.is_set():
-                    self.bus.audio.emit(E.read_audio())
+                    self.bus.audio.emit(S.read_audio())
             except RuntimeError:
                 return
             except Exception as e:
@@ -337,14 +338,17 @@ class Window(QWidget):
         self.pos_at, self.hold_until, self.accent = (0, time.monotonic()), 0, QColor(ACCENT)
         self.setWindowTitle("Afterglow"); self.setObjectName("win"); self.resize(1040, 790); self.setMinimumSize(940, 740)
         self.net = QNetworkAccessManager(self)
-        self.worker = E.Worker(); self.worker.start()
+        self.worker = S.Worker(); self.worker.start()
         self.build(); self.style_up(); self.show_values()
-        self.saver = QTimer(self, singleShot=True, interval=600, timeout=lambda: E.save_state(self.st))
+        self.saver = QTimer(self, singleShot=True, interval=600, timeout=self.save_all)
         self.tick = QTimer(self, interval=250, timeout=self.show_pos); self.tick.start()
         self.bus = Bus(); self.bus.player.connect(self.on_player); self.bus.audio.connect(self.on_audio)
         self.bus.genres.connect(self.on_genres); self.look = G.Lookup(self.bus.genres.emit)
         self.bus.heard.connect(self.on_heard); self.ear = L.Listener(self.bus.heard.emit); self.ear.start()
         self.poll = Poller(self.bus); self.poll.start()
+
+    def save_all(self):
+        E.save_state(self.st); S.persist(self.st["values"], self.st["enabled"])
 
     # ---- layout
     def build(self):
@@ -412,7 +416,7 @@ class Window(QWidget):
         self.save = QPushButton("Save as preset\u2026"); self.save.clicked.connect(self.do_save)
         self.reset = QPushButton("Undo changes"); self.reset.clicked.connect(self.undo)
         for w in (self.save, self.reset): row.addWidget(w)
-        row.addStretch(); self.stat = QLabel("Looking for earbuds\u2026"); self.stat.setObjectName("dim"); row.addWidget(self.stat)
+        row.addStretch(); self.stat = QLabel("Checking your sound\u2026"); self.stat.setObjectName("dim"); row.addWidget(self.stat)
         right.addLayout(row)
 
     def fill_chips(self):
@@ -516,7 +520,9 @@ class Window(QWidget):
 
     def send(self):
         v = self.st["values"]
-        self.worker.eq(E.controls(E.with_song(v, self.adj) if self.tuning() else v, self.st["enabled"]))
+        if self.tuning(): v = E.with_song(v, self.adj)
+        self.ear.eq = E.at_bands(v, self.st["enabled"]) if self.audio and self.audio["hears_eq"] else None
+        self.worker.eq(v, self.st["enabled"])
 
     def set_tune(self, on):
         self.st["song"] = on; self.aim(); self.apply()
@@ -528,8 +534,8 @@ class Window(QWidget):
         if song != self.song:
             self.song = song; self.adj = self.ear.adjust(song) if song else [0.0] * 10
             self.send(); self.show_values()
-        ok = self.tuning() and p["playing"] and a and a["node_id"] and a["on_buds"] and not (a["profile"] or "").startswith("headset")
-        self.ear.set(song if ok else None, a["node_id"] if a else None)
+        ok = self.tuning() and p["playing"] and a and a["eq"] and a["active"] and not a["call"]
+        self.ear.set(song if ok else None, a["eq"] if a else None)
 
     def on_heard(self, key):
         if key != self.song: return
@@ -683,10 +689,10 @@ class Window(QWidget):
         if not self.p: return
         us = int(self.seek.value() / 1000 * self.p["length"])
         self.pos_at, self.hold_until = (us, time.monotonic()), time.monotonic() + 1.5
-        self.media("SetPosition", "ox", self.p["track"], str(us))
+        self.media("SetPosition", us)
 
-    def media(self, method, *args):
-        if self.p: self.worker.do("busctl", "--user", "call", self.p["name"], E.OBJ, E.MP + ".Player", method, *args)
+    def media(self, action, us=None):
+        if self.p: self.worker.media(self.p, action, us)
         QTimer.singleShot(350, self.poll.kick.set)
 
     def toggle_play(self): self.media("PlayPause")
@@ -694,29 +700,23 @@ class Window(QWidget):
     # ---- audio device
     def do_volume(self, n):
         self.volt.setText(f"{n}%"); self.vol_hold = time.monotonic() + 1.5
-        if self.audio: self.worker.do("pactl", "set-sink-volume", self.audio["sink"], f"{n}%")
+        if self.audio: self.worker.volume(n)
 
     def on_audio(self, a):
         self.audio = a
-        if a["node_id"] != self.node:
-            self.node = self.worker.node_id = a["node_id"]
-            if self.node: self.send()
+        if a["eq"] != self.node:
+            self.node = self.worker.node_id = a["eq"]
+        if (a["eq"], a["hears_eq"]) != getattr(self, "route", None):
+            self.route = (a["eq"], a["hears_eq"]); self.send()
         self.aim()
         if a["volume"] is not None and not self.vol.isSliderDown() and time.monotonic() > getattr(self, "vol_hold", 0):
             self.vol.blockSignals(True); self.vol.setValue(min(100, a["volume"])); self.vol.blockSignals(False)
             self.volt.setText(f"{a['volume']}%")
-        call = (a["profile"] or "").startswith("headset")
-        msg = ""
-        if not a["node_id"]: msg = "The EQ service isn't running, so changes won't be heard."
-        elif call: msg = "An app is using the earbuds' mic, so everything plays in call quality."
-        self.btext.setText(msg); self.banner.setVisible(bool(msg)); self.bfix.setText("Use laptop mic" if call else "Start EQ")
-        bat = f", battery {a['battery']}%" if a["battery"] is not None else ""
-        self.stat.setText("Earbuds not connected" if not a["profile"] else f"Earbuds connected{bat}" if a["on_buds"]
-                          else "Sound is going to another output, EQ not used")
+        self.btext.setText(a["problem"]); self.banner.setVisible(bool(a["problem"]))
+        self.bfix.setText(a["fix"]); self.bfix.setVisible(bool(a["fix"])); self.stat.setText(a["status"])
 
     def fix_stereo(self):
-        if self.audio and not self.audio["node_id"]: self.worker.do("systemctl", "--user", "restart", "filter-chain")
-        else: self.worker.restore_stereo()
+        if self.audio: self.worker.fix(self.audio)
         QTimer.singleShot(1800, self.poll.kick.set)
 
     def keyPressEvent(self, e):
@@ -728,14 +728,18 @@ class Window(QWidget):
 
     def closeEvent(self, e):
         if QSystemTrayIcon.isSystemTrayAvailable() and getattr(self, "tray", None): e.ignore(); self.hide()
-        else: E.save_state(self.st)
+        else: self.save_all()
 
 
 def main():
+    if getattr(sys, "frozen", False):       # the built Windows app has no console, so keep a small log
+        E.DATA_DIR.mkdir(parents=True, exist_ok=True)
+        sys.stdout = sys.stderr = open(E.DATA_DIR / "log.txt", "w", encoding="utf-8", buffering=1)
     app = QApplication(sys.argv); app.setApplicationName("Afterglow"); app.setDesktopFileName("afterglow")
     shot = sys.argv[sys.argv.index("--shot") + 1] if "--shot" in sys.argv else None
-    if not E.find_device():
-        QMessageBox.information(None, "Afterglow", "Connect your Bluetooth earbuds, then run install.sh and open Afterglow again.")
+    stop = S.setup()
+    if stop:
+        QMessageBox.information(None, "Afterglow", stop)
         return 1
     icon = QIcon(str(Path(__file__).with_name("afterglow.svg"))); app.setWindowIcon(icon)
     if not shot:
@@ -753,7 +757,7 @@ def main():
     for t, f in (("Show Afterglow", w.raise_up), ("Play or pause", w.toggle_play), ("Next track", lambda: w.media("Next"))):
         m.addAction(t).triggered.connect(lambda _, f=f: f())
     m.addSeparator(); o = m.addAction("Look up genres online"); o.setCheckable(True); o.setChecked(w.st["online"]); o.toggled.connect(w.set_online)
-    m.addAction("Quit").triggered.connect(lambda: (E.save_state(w.st), w.ear.save(), w.ear._stop(), app.quit()))
+    m.addAction("Quit").triggered.connect(lambda: (w.save_all(), w.ear.save(), w.ear._stop(), app.quit()))
     w.tray.setContextMenu(m)
     w.tray.activated.connect(lambda r: r == QSystemTrayIcon.ActivationReason.Trigger and (w.hide() if w.isVisible() else w.raise_up()))
     w.tray.show()

@@ -1,10 +1,9 @@
 """Suggests an EQ for an artist by blending settings for each of their genres."""
 import json, threading, time, urllib.parse, urllib.request
-from pathlib import Path
 
 import engine as E
 
-CACHE = Path.home() / ".cache/afterglow/genres.json"
+CACHE = E.CACHE_DIR / "genres.json"
 P, S = E.P, E.PRESETS
 
 # name -> (EQ, words that identify it in a genre tag). Longest matching word wins.
@@ -99,7 +98,7 @@ class Lookup:
     def __init__(self, done):
         self.done, self.busy, self.tried = done, set(), {}
         try:
-            self.cache = json.loads(CACHE.read_text())
+            self.cache = json.loads(CACHE.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             self.cache = {}
         self.gate = threading.Lock()

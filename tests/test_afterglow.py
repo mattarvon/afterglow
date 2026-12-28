@@ -2,14 +2,14 @@
 import json, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import engine as E, listen as L, suggest as G, why as W
+import engine as E, listen as L, sound as S, suggest as G, why as W
 tmp = Path(tempfile.mkdtemp())
-E.STATE, E.CONF, G.CACHE, L.SONGS = tmp / "state.json", tmp / "eq.conf", tmp / "genres.json", tmp / "songs.json"
-E.DEVICE = tmp / "device"
-E.read_player = lambda: None
-E.run = lambda *a, **k: ""
-assert not E.find_device()
-E.DEVICE.write_text("00:11:22:33:44:55\n"); assert E.find_device() and E.SINK == "bluez_output.00_11_22_33_44_55.1"
+E.STATE, G.CACHE, L.SONGS = tmp / "state.json", tmp / "genres.json", tmp / "songs.json"
+S.read_player = lambda: None
+S.persist = lambda *a: None
+AUDIO = dict(eq="1", volume=40, active=True, call=False, hears_eq=False, status="", problem="", fix="")
+S.read_audio = lambda: dict(AUDIO)
+S.Worker.start = lambda self: None
 G.Lookup.want = lambda *a: None
 L.Listener.start = lambda self: None
 import afterglow as A
@@ -74,7 +74,9 @@ w.curve.pointed.emit(3); assert "250 Hz" in w.why.text(); w.width_.pointed.emit(
 w.pick("Metal"); w.curve.sel = 0; QTest.keyClick(w.curve, Qt.Key.Key_Up); assert w.dirty() and E.PRESETS["Metal"]["bands"][0] == 0
 w.reset.click(); assert not w.dirty()
 A.QInputDialog.getText = staticmethod(lambda *a: ("Mine", True)); w.do_save(); assert w.st["name"] == "Mine" and "Mine" in w.chip
-w.on_audio(dict(node_id="1", sink="s", volume=40, profile="headset-head-unit", battery=50, on_buds=True)); assert w.banner.isVisible()
+w.on_audio(dict(AUDIO, call=True, problem="Mic in use", fix="Fix")); assert w.banner.isVisible() and w.ear.key is None
+# when we can only hear the music after the EQ, the EQ is subtracted again
+w.on_audio(dict(AUDIO, hears_eq=True)); assert w.ear.eq and not w.banner.isVisible(); w.on_audio(dict(AUDIO)); assert w.ear.eq is None
 # saved settings survive a restart, upgrade from the first version, and survive damage
 E.save_state(w.st); assert E.load_state() == w.st
 old = {"preset": "Doom", "values": E.PRESETS["Doom"], "artists": {"x": "Metal"}, "user_presets": {}}

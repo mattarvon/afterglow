@@ -2,13 +2,13 @@
 
 It listens to the music on its way INTO the EQ, never the microphone, and stores only ten numbers per song.
 """
-import array, cmath, json, math, os, select, subprocess, threading, time
-from pathlib import Path
+import array, cmath, json, math, threading, time
 
 import engine as E
+import sound as S
 
-SONGS = Path.home() / ".local/share/afterglow/songs.json"
-RATE, N, CHUNK = 48000, 4096, 12000             # one 85 ms look every quarter second
+SONGS = E.DATA_DIR / "songs.json"
+RATE, N = 48000, 4096             # one 85 ms look every quarter second
 # Typical level of each octave band in finished rock/pop masters, in dB relative to 1 kHz. A starting point:
 # it drifts toward the average of your own songs as more are measured.
 TYPICAL = [-3.0, 4.5, 5.0, 3.5, 2.0, 0.0, -2.0, -4.0, -8.0, -16.0]
@@ -17,7 +17,6 @@ START, FULL = 6.0, 40.0                         # seconds heard before correctin
 
 _TW = {2 ** k: [cmath.exp(-2j * math.pi * i / 2 ** k) for i in range(2 ** (k - 1))] for k in range(1, 13)}
 _WIN = [0.5 - 0.5 * math.cos(2 * math.pi * i / N) for i in range(N)]
-_BINS = [(max(1, math.ceil(f / math.sqrt(2) * N / RATE)), min(N // 2, math.ceil(f * math.sqrt(2) * N / RATE))) for f in E.FREQS]
 
 
 def fft(x):
@@ -29,10 +28,11 @@ def fft(x):
     return [a + b for a, b in zip(e, m)] + [a - b for a, b in zip(e, m)]
 
 
-def band_power(samples):
+def band_power(samples, rate=RATE):
     s = fft([a * w / 32768 for a, w in zip(samples, _WIN)])
     p = [abs(c) ** 2 for c in s[:N // 2]]
-    return [sum(p[a:b]) for a, b in _BINS]
+    edge = lambda f: max(1, min(N // 2 - 1, math.ceil(f * N / rate)))
+    return [sum(p[edge(f / math.sqrt(2)):max(edge(f / math.sqrt(2)) + 1, edge(f * math.sqrt(2)))]) for f in E.FREQS]
 
 
 def levels(power):
@@ -74,9 +74,10 @@ class Listener(threading.Thread):
 
     def __init__(self, heard):
         super().__init__(daemon=True)
-        self.heard, self.key, self.node, self.proc = heard, None, None, None
+        self.heard, self.key, self.node, self.cap = heard, None, None, None
+        self.eq = None          # the EQ in use, when the sound we hear has already been through it
         try:
-            self.songs = json.loads(SONGS.read_text())
+            self.songs = json.loads(SONGS.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             self.songs = {}
 
@@ -92,16 +93,9 @@ class Listener(threading.Thread):
         E.atomic_write(SONGS, json.dumps({k: v for k, v in keep if v["secs"] >= START}))
 
     def _stop(self):
-        if self.proc:
-            self.proc.kill(); self.proc.wait(); self.proc = None
-
-    def _open(self):
-        # dont-reconnect: if the EQ goes away this must end, not fall back to the microphone
-        self.proc = subprocess.Popen(
-            ["parec", "-d", E.NODE + ".monitor", "--format=s16le", f"--rate={RATE}", "--channels=1", "--raw",
-             "--latency-msec=250", "--property=node.dont-reconnect=true", "--property=media.name=afterglow-listen"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        os.set_blocking(self.proc.stdout.fileno(), False)
+        cap, self.cap = self.cap, None
+        if cap:
+            cap.close()
 
     def run(self):
         cur = node = None
@@ -120,20 +114,27 @@ class Listener(threading.Thread):
                 cur, node, since, last, buf = key, self.node, time.monotonic(), secs, b""
             if not key or not node:
                 time.sleep(0.3); continue
-            if not self.proc:
-                self._open()
-            if not select.select([self.proc.stdout], [], [], 0.5)[0]:
-                continue
-            data = self.proc.stdout.read(65536)
-            if not data:                                # EQ restarted or went away
+            if not self.cap:
+                try:
+                    self.cap = S.Capture()
+                except Exception as e:
+                    print("can't listen:", e); time.sleep(5); continue
+            try:
+                data = self.cap.read()
+            except Exception as e:
+                print("listening stopped:", e); data = None
+            if data is None:                            # the output changed or went away
                 self._stop(); time.sleep(1); continue
             buf += data
-            if len(buf) < CHUNK * 2:
+            step = self.cap.rate // 4 * 2
+            if len(buf) < max(step, N * 2):
                 continue
-            frame, buf = buf[:N * 2], buf[CHUNK * 2:]
+            frame, buf = buf[:N * 2], buf[step:]
             if time.monotonic() - since < 2.5:          # the title can change slightly before the sound does
                 continue
-            pw = band_power(array.array("h", frame))
+            pw = band_power(array.array("h", frame), self.cap.rate)
+            if self.eq:                                 # work out how it sounded before the EQ
+                pw = [p / 10 ** (g / 10) for p, g in zip(pw, self.eq)]
             if sum(pw) < 1e-2:                          # silence
                 continue
             if gain is None:                            # put old and new measurements on the same scale

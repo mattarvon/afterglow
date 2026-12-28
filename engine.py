@@ -1,13 +1,13 @@
-"""Afterglow engine: EQ maths, presets, saved state, PipeWire / MPRIS control. No GUI code."""
-import cmath, json, math, os, queue, re, subprocess, threading, time
+"""Afterglow engine: EQ maths, presets and saved settings. Nothing here depends on the operating system."""
+import cmath, json, math, os, sys, time
 from pathlib import Path
 
-NODE = "effect_input.earbuds_bass"
-CONF = Path.home() / ".config/pipewire/filter-chain.conf.d/50-earbuds-bass.conf"
-STATE = Path.home() / ".config/afterglow/state.json"
-DEVICE = Path.home() / ".config/afterglow/device"      # which earbuds to use, e.g. 00_11_22_33_44_55
-EARBUDS = SINK = CARD = None
-ADAPTER = next((p.name for p in sorted(Path("/sys/class/bluetooth").glob("hci*")) if ":" not in p.name), "hci0")
+if sys.platform == "win32":
+    STATE = Path(os.environ.get("APPDATA", Path.home())) / "Afterglow/state.json"
+    CACHE_DIR = DATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Afterglow/data"
+else:
+    STATE = Path.home() / ".config/afterglow/state.json"
+    CACHE_DIR, DATA_DIR = Path.home() / ".cache/afterglow", Path.home() / ".local/share/afterglow"
 
 RATE = 48000.0
 FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
@@ -115,6 +115,12 @@ def with_song(v, adj):
     return clean({**v, "bands": [a + b for a, b in zip(v["bands"], adj)]})
 
 
+def at_bands(v, enabled=True):
+    """What the EQ does at the centre of each band, in dB."""
+    r = response(v) if enabled else [0.0] * len(GRID)
+    return [r[min(range(len(GRID)), key=lambda k: abs(math.log(GRID[k] / f)))] for f in FREQS]
+
+
 def controls(v, enabled=True):
     v = v if enabled else P()
     same, cross = (1 + v["width"]) / 2, (1 - v["width"]) / 2
@@ -129,68 +135,18 @@ def controls(v, enabled=True):
     return c
 
 
-def render_conf(v, enabled=True):
-    c = controls(v, enabled)
-    nodes, links = [], []
-
-    def node(name, label, ctl):
-        body = " ".join(f'"{k}" = {x:.5f}' for k, x in ctl.items())
-        nodes.append(f'          {{ type = builtin name = {name} label = {label} control = {{ {body} }} }}')
-
-    for s in "lr":
-        node(f"pre_{s}", "linear", {"Mult": c[f"pre_{s}:Mult"], "Add": 0.0})
-        node(f"bass_{s}", "bq_lowshelf", {"Freq": BASS_HZ, "Q": SHELF_Q, "Gain": c[f"bass_{s}:Gain"]})
-        for i, f in enumerate(FREQS):
-            node(f"b{i}_{s}", "bq_peaking", {"Freq": f, "Q": BAND_Q, "Gain": c[f"b{i}_{s}:Gain"]})
-        node(f"treble_{s}", "bq_highshelf", {"Freq": TREBLE_HZ, "Q": SHELF_Q, "Gain": c[f"treble_{s}:Gain"]})
-        node(f"wide_{s}", "mixer", {"Gain 1": c[f"wide_{s}:Gain 1"], "Gain 2": c[f"wide_{s}:Gain 2"]})
-        chain = ["pre", "bass"] + [f"b{i}" for i in range(10)] + ["treble"]
-        links += [f'          {{ output = "{a}_{s}:Out" input = "{b}_{s}:In" }}' for a, b in zip(chain, chain[1:])]
-    for a, b, n in (("l", "l", 1), ("r", "l", 2), ("r", "r", 1), ("l", "r", 2)):
-        links.append(f'          {{ output = "treble_{a}:Out" input = "wide_{b}:In {n}" }}')
-    nl = "\n"
-    return f"""# Written by Afterglow. Change it in the app: edits here get overwritten.
-# Turn the EQ off entirely:  systemctl --user disable --now filter-chain
-context.modules = [
-  {{ name = libpipewire-module-filter-chain
-    args = {{
-      node.description = "Afterglow EQ"
-      media.name       = "Afterglow EQ"
-      filter.graph = {{
-        nodes = [
-{nl.join(nodes)}
-        ]
-        links = [
-{nl.join(links)}
-        ]
-        inputs  = [ "pre_l:In" "pre_r:In" ]
-        outputs = [ "wide_l:Out" "wide_r:Out" ]
-      }}
-      audio.channels = 2
-      audio.position = [ FL FR ]
-      capture.props = {{
-        node.name   = "{NODE}"
-        media.class = Audio/Sink
-        filter.smart = true
-        filter.smart.name = "earbuds-bass"
-        filter.smart.target = {{ node.name = "{SINK}" }}
-      }}
-      playback.props = {{
-        node.name    = "effect_output.earbuds_bass"
-        node.passive = true
-      }}
-    }}
-  }}
-]
-"""
-
-
 # ---- saved state -------------------------------------------------------------------------
 def atomic_write(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(text)
-    os.replace(tmp, path)
+    tmp.write_text(text, encoding="utf-8")
+    for wait in (0.02, 0.05, 0.1, 0.2, None):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:         # Windows: something else has the file open for a moment
+            if wait is None:
+                raise
+            time.sleep(wait)
 
 
 def clean(v):
@@ -205,7 +161,7 @@ def load_state():
     st = {"name": DEFAULT, "values": v, "base": v, "enabled": True, "auto": True, "online": True, "song": True,
           "user_presets": {}, "artists": {}, "genres": {}}
     try:
-        d = json.loads(STATE.read_text())
+        d = json.loads(STATE.read_text(encoding="utf-8"))
         new = {**st, **{k: d[k] for k in st if k in d}}
         new["name"] = d.get("name") or d.get("preset") or DEFAULT
         new["values"] = clean(new["values"]); new["base"] = clean(d.get("base") or new["values"])
@@ -230,8 +186,6 @@ def load_state():
 
 def save_state(st):
     atomic_write(STATE, json.dumps(st, indent=1))
-    if EARBUDS:
-        atomic_write(CONF, render_conf(st["values"], st["enabled"]))
 
 
 def known_preset(artist):
@@ -239,140 +193,3 @@ def known_preset(artist):
         if n.strip().lower() in ARTIST_MAP:
             return ARTIST_MAP[n.strip().lower()]
     return None
-
-
-# ---- system control ----------------------------------------------------------------------
-def run(*cmd, timeout=5):
-    try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-        return r.stdout if r.returncode == 0 else ""
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
-
-
-def js(*cmd):
-    try:
-        return json.loads(run(*cmd) or "null")
-    except ValueError:
-        return None
-
-
-def use_device(addr):
-    global EARBUDS, SINK, CARD
-    addr = addr.strip().upper().replace(":", "_")
-    if not re.fullmatch(r"([0-9A-F]{2}_){5}[0-9A-F]{2}", addr):
-        raise ValueError(f"not a Bluetooth address: {addr!r}")
-    EARBUDS, SINK, CARD = addr, f"bluez_output.{addr}.1", f"bluez_card.{addr}"
-
-
-def find_device():
-    """Use the saved earbuds, or the Bluetooth audio device connected right now (and remember it)."""
-    try:
-        use_device(DEVICE.read_text())
-        return True
-    except (OSError, ValueError):
-        pass
-    for c in js("pactl", "-f", "json", "list", "cards") or []:
-        if c["name"].startswith("bluez_card."):
-            use_device(c["name"].removeprefix("bluez_card."))
-            atomic_write(DEVICE, EARBUDS + "\n")
-            return True
-    return False
-
-
-class Worker(threading.Thread):
-    """Runs commands off the GUI thread. EQ updates are coalesced so dragging stays smooth."""
-
-    def __init__(self):
-        super().__init__(daemon=True)
-        self.q, self.node_id, self._eq, self._lock = queue.Queue(), None, None, threading.Lock()
-
-    def run(self):
-        while True:
-            fn = self.q.get()
-            try:
-                fn()
-            except Exception as e:
-                print("command failed:", e)
-
-    def do(self, *cmd):
-        self.q.put(lambda: run(*cmd))
-
-    def eq(self, ctl):
-        with self._lock:
-            queued, self._eq = self._eq is not None, ctl
-        if not queued:
-            self.q.put(self._push)
-
-    def _push(self):
-        with self._lock:
-            ctl, self._eq = self._eq, None
-        if ctl and self.node_id:
-            body = " ".join(f'"{k}" {v:.5f}' for k, v in ctl.items())
-            run("pw-cli", "set-param", str(self.node_id), "Props", f"{{ params = [ {body} ] }}")
-            time.sleep(0.03)
-
-    def restore_stereo(self):
-        def go():
-            mic = next((s["name"] for s in js("pactl", "-f", "json", "list", "sources") or []
-                        if s["name"].startswith("alsa_input")), None)
-            if mic:
-                run("pactl", "set-default-source", mic)
-                for o in js("pactl", "-f", "json", "list", "source-outputs") or []:
-                    if o["properties"].get("media.name") == "afterglow-listen":
-                        continue        # the app's own listener must never be pointed at a mic
-                    run("pactl", "move-source-output", str(o["index"]), mic)
-                time.sleep(0.5)
-            run("pactl", "set-card-profile", CARD, "a2dp-sink")
-        self.q.put(go)
-
-
-MP, OBJ = "org.mpris.MediaPlayer2", "/org/mpris/MediaPlayer2"
-
-
-def unwrap(x):
-    if isinstance(x, dict) and set(x) == {"type", "data"}:
-        return unwrap(x["data"])
-    if isinstance(x, dict):
-        return {k: unwrap(v) for k, v in x.items()}
-    return [unwrap(v) for v in x] if isinstance(x, list) else x
-
-
-def read_player():
-    r = js("busctl", "--user", "--json=short", "call", "org.freedesktop.DBus", "/", "org.freedesktop.DBus", "ListNames")
-    found = []
-    for name in (r["data"][0] if r else []):
-        if not name.startswith(MP + "."):
-            continue
-        d = js("busctl", "--user", "--json=short", "call", name, OBJ, "org.freedesktop.DBus.Properties", "GetAll", "s", MP + ".Player")
-        if not d:
-            continue
-        p = unwrap(d["data"][0])
-        m = p.get("Metadata") or {}
-        artist = ", ".join(a for a in (m.get("xesam:artist") or []) if a)
-        if not m.get("xesam:title"):
-            continue
-        found.append({"name": name, "playing": p.get("PlaybackStatus") == "Playing", "title": m["xesam:title"],
-                      "artist": artist, "album": m.get("xesam:album") or "", "art": m.get("mpris:artUrl") or "",
-                      "length": int(m.get("mpris:length") or 0), "pos": int(p.get("Position") or 0),
-                      "track": m.get("mpris:trackid") or "", "can_seek": bool(p.get("CanSeek"))})
-    # The browser is listed twice; the KDE integration entry has the artist and artwork.
-    found.sort(key=lambda f: (f["playing"], bool(f["artist"]), bool(f["art"])), reverse=True)
-    return found[0] if found else None
-
-
-def read_audio():
-    sinks = js("pactl", "-f", "json", "list", "sinks") or []
-    default = run("pactl", "get-default-sink").strip()
-    out = {"node_id": None, "sink": default, "volume": None, "profile": None, "battery": None, "on_buds": bool(SINK) and default == SINK}
-    for s in sinks:
-        if s["name"] == NODE:
-            out["node_id"] = s["properties"].get("object.id")
-        if s["name"] == default:
-            out["volume"] = max(int(c["value_percent"].rstrip("%")) for c in s["volume"].values())
-    for c in js("pactl", "-f", "json", "list", "cards") or []:
-        if c["name"] == CARD:
-            out["profile"] = c["active_profile"]
-    b = EARBUDS and js("busctl", "--json=short", "get-property", "org.bluez", f"/org/bluez/{ADAPTER}/dev_{EARBUDS}", "org.bluez.Battery1", "Percentage")
-    out["battery"] = b["data"] if b else None
-    return out
