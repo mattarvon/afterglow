@@ -1,7 +1,7 @@
 name: mac
 on:
   push:
-    branches: [main]
+    branches: [main, mac-glitch]
   workflow_dispatch:
 permissions:
   contents: read
@@ -41,7 +41,13 @@ jobs:
           sqlite3 "$db" "insert or ignore into access($rest,indirect_object_identifier,indirect_object_code_identity) select $rest,'com.apple.Music',null from access where service='kTCCServiceAppleEvents' and auth_value=2 group by client"
           sqlite3 "$db" "select service,client,auth_value,indirect_object_identifier from access where service='kTCCServiceAudioCapture' or indirect_object_identifier='com.apple.Music'"
           killall tccd || true; sudo killall tccd || true
+      - name: Dropouts
+        if: always()
+        timeout-minutes: 7
+        env: { PYTHONUNBUFFERED: "1" }
+        run: python tests/glitch_mac.py
       - name: Real sound
+        if: always()
         timeout-minutes: 6
         env: { PYTHONUNBUFFERED: "1" }
         run: python tests/e2e_mac.py

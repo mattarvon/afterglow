@@ -188,7 +188,7 @@ static std::string openTap(bool mute) {
         @(kAudioAggregateDeviceMainSubDeviceKey) : uid, @(kAudioAggregateDeviceIsPrivateKey) : @YES,
         @(kAudioAggregateDeviceIsStackedKey) : @NO, @(kAudioAggregateDeviceTapAutoStartKey) : @YES,
         @(kAudioAggregateDeviceSubDeviceListKey) : @[ @{@(kAudioSubDeviceUIDKey) : uid} ],
-        @(kAudioAggregateDeviceTapListKey) : @[ @{@(kAudioSubTapUIDKey) : d.UUID.UUIDString, @(kAudioSubTapDriftCompensationKey) : @YES} ],
+        @(kAudioAggregateDeviceTapListKey) : @[ @{@(kAudioSubTapUIDKey) : d.UUID.UUIDString, @(kAudioSubTapDriftCompensationKey) : @(getenv("AG_NODRIFT") == nullptr)} ],
     };
     e = AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)a, &agg);
     if (e || !agg) { closeTap(); return "device " + std::to_string(e); }
